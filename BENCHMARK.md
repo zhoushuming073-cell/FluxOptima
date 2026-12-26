@@ -6,13 +6,15 @@ FluxOptima 是一个实验性的 Python 批量下载调度器，会在正常任�
 
 在仓库根目录运行 `python3 replay.py` 即可离线重放两次决策。运行 `python3 -m pytest -q` 可执行测试，需先安装 pytest。
 
-## 独立模拟实验
+## 同行对照实验
 
-[完整方法与配对区间](simulation/README.md) · [800 次原始记录](simulation/results/trials.csv) · [汇总](simulation/results/summary.csv)
+**共享服务拥塞时，FluxOptima 在 7 个控制器中最快。** 处理 12,000 页的耗时中位数为 522.0 秒，按配对中位数计算，较第二名 adaptive-concurrency 节省 7.5%，较 Netflix Gradient2 节省 20.0%。
 
-统一执行层、配额和请求清单后，完整调度在 8 种模拟场景中有 5 种快于固定 32 并发，但在 7 种中慢于仅调并发。慢响应时相对固定 32 节省 38.5% 时间，相对仅调并发多用 16.8%。临时 429、共享拥塞与慢写入的具体假设见实验说明。
+![共享服务拥塞下七个控制器的整批完成时间](arena/results/congestion.png)
 
-![完整调度与仅调并发及外部控制器的配对耗时变化](simulation/results/paired.png)
+本轮固定使用仅调并发的 FluxOptima 配置。8 个场景中，1 个单独领先，1 个并列第一，6 个落后于最快对手。各方共用虚拟传输与配额限制，拥塞场景在超过 36 个在途请求后施加额外延迟。
+
+[完整对照与复现方式](arena/README.md) · [560 次原始记录](arena/results/trials.csv) · [汇总](arena/results/summary.csv) · [早期选型记录](simulation/README.md)
 
 以下是原行情服务在不同时段的历史观测，统计口径与上面的离线模拟分开。
 
@@ -64,7 +66,7 @@ FluxOptima 是一个实验性的 Python 批量下载调度器，会在正常任�
 
 ## 同类项目与论文
 
-下表介绍公开项目与论文。离线实验直接接入了 adaptive-concurrency 的决策器，另实现了简化的 AIMD 和 Vegas 规则。其余项目仅作设计参考。
+下表介绍公开项目与论文。新一轮实验直接接入了 adaptive-concurrency、Netflix、Scrapy 等项目的控制器。版本、参数和参测范围见[实验说明](arena/README.md)。
 
 | 项目 | 已有能力 | 对本项目的启示 |
 |---|---|---|

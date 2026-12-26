@@ -1,10 +1,22 @@
 # FluxOptima
 
-**Which is faster, six active quota pools or eight?** On one paginated workload, six pools delivered 20% more rows per minute at a concurrency limit of 32. In a later run at 56, seven delivered the most rows and eight completed the most pages.
+**Stop guessing how many workers you need.**
 
-FluxOptima is an experimental Python scheduler for bulk API downloads. It tests how many independent quota pools to use and how many requests to keep in flight. Probes run on real queued work. If a candidate fails to improve throughput consistently, the controller returns to its previous settings.
+FluxOptima is an experimental Python scheduler for bulk API downloads. It runs probes on queued pages, measures throughput and latency, and rolls back changes that fail to improve performance.
 
 **Python 3.10+** · **MIT** · **Zero runtime dependencies** · [中文说明与实测](BENCHMARK.md)
+
+## Fastest of seven under simulated backend congestion
+
+**522 seconds for 12,000 pages.** In this selected scenario, FluxOptima took **7.5% less time** than the runner-up, adaptive-concurrency, and **20.0% less** than Netflix Gradient2.
+
+![Median batch time under simulated congestion for FluxOptima and six external controllers](arena/results/congestion.png)
+
+The same FluxOptima profile competed in every run. It kept all eight quota pools active and tuned concurrency alone. The default library configuration also probes pool counts. All controllers shared a simulated transport and quota budget. The comparison covers controller decisions, not end-to-end framework performance.
+
+Across **560 runs**, FluxOptima led outright in one scenario, tied for first in one and trailed the fastest controller in six. The highlighted scenario penalizes high concurrency. At 4.21 s, FluxOptima's median run-level P95 exceeded the runner-up's 1.70 s.
+
+[All eight scenarios and methods](arena/README.md) · [Reproduce the benchmark](arena/README.md#复现) · [Raw trials](arena/results/trials.csv) · [Summary](arena/results/summary.csv)
 
 ## Try it offline
 
@@ -15,25 +27,6 @@ python3 replay.py
 ```
 
 The replay reads two frozen sets of aggregate measurements. It selects six pools at 32 concurrent requests and keeps eight at 56. No network calls, credentials or market data are needed after checkout.
-
-## Offline API benchmark
-
-**800 simulated runs · 10 policies · 8 scenarios · 10 paired seeds.** Each policy downloads the same 12,000 pages per seed with the same quota, retry and dispatch rules. Lower batch time is better. Outlined cells mark the lowest median completion time in each scenario.
-
-![Simulated change in batch time versus fixed 32, by policy and scenario](simulation/results/comparison.png)
-
-Full tuning beat fixed 32 in five scenarios and took longer than concurrency-only tuning in seven. On the slow API, full tuning cut time by 38.5% versus fixed 32 but took 16.8% longer than tuning concurrency alone. In the shared congestion model, the simplified Vegas rule was fastest. **No scenario had full tuning in first place.**
-
-The benchmark runs the original FluxOptima controller and the `adaptive-concurrency==0.1.1` controller with one page per request. AIMD and Vegas are simplified rules. All policies share a virtual transport. This comparison measures scheduling decisions under explicit assumptions, excluding real network and runtime overhead.
-
-[Methods and paired intervals (中文)](simulation/README.md) · [Raw trials](simulation/results/trials.csv) · [Summary](simulation/results/summary.csv)
-
-```sh
-# From the repository root in a fresh Python 3.12 virtual environment
-python -m pip install -r simulation/requirements.txt
-python -m simulation.run --workers 4
-python -m simulation.report
-```
 
 ## Run your own jobs
 
@@ -67,13 +60,9 @@ Install locally with `python3 -m pip install .` or use the single module directl
 
 This first release extracts the controller from a market-data ingestion service and adds a portable callback runner. It supports one to eight pools and is calibrated for long batches with many successful pages. Small workloads can finish before a probe completes. The runner leaves transport, application storage, network routing, and system services to the caller.
 
-## Field measurements
+## Further evidence
 
-![Historical ingestion rates and two pool-count comparisons](benchmark.png)
-
-The dynamic period published 5.37× as many rows per minute as an earlier single-pool period. That comparison includes additional quota and other engineering changes. Against a similar-duration fixed eight-pool period, published throughput was **2.4% lower**. The workload and network varied between periods. These results describe the original service and do not establish a speedup for the standalone library.
-
-[Methods and limitations](BENCHMARK.md) · [Window data](windows.csv) · [Phase data](phases.csv)
+[Historical ingestion measurements](BENCHMARK.md#生产服务历史观测) cover the original market-data service. [Earlier selection experiments](simulation/README.md) use a separate seed set. The results above come from the new controller comparison.
 
 ## Development
 

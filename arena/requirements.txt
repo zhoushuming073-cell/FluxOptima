@@ -1,0 +1,4 @@
+-r ../simulation/requirements.txt
+JPype1==1.8.1
+Scrapy==2.20.0
+botocore==1.45.8

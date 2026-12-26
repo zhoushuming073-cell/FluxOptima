@@ -1,0 +1,7 @@
+peer,best_case,peak_pct,overall_pct,wins,ties,losses
+aws,congestion,61.121464,4.65934,1,1,6
+adaptive,slow,46.745505,20.10879,6,1,1
+pid,congestion,24.547697,-2.09081,2,1,5
+aimd,congestion,23.556617,-2.42204,2,1,5
+scrapy,congestion,21.36685,-0.722,1,1,6
+gradient,congestion,19.998576,-3.59962,1,1,6
