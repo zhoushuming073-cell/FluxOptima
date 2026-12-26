@@ -1,0 +1,128 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="792" viewBox="0 0 1440 792" role="img" aria-labelledby="title"><title id="title">FluxOptima paired batch time savings against six controllers in eight simulated scenarios</title>
+<rect x="0" y="0" width="1440" height="792" rx="15" fill="#f6f9fb"/>
+<text x="43" y="62" font-size="39" fill="#122b3d" font-family="Arial, Liberation Sans, sans-serif" text-anchor="start" font-weight="700">Time saved by FluxOptima</text>
+<text x="44" y="108" font-size="23" fill="#496577" font-family="Arial, Liberation Sans, sans-serif" text-anchor="start" font-weight="400">Paired median across ten seeds per scenario</text>
+<rect x="937" y="83" width="25" height="25" rx="4" fill="#077969"/>
+<text x="973" y="105" font-size="21" fill="#122b3d" font-family="Arial, Liberation Sans, sans-serif" text-anchor="start" font-weight="400">Faster</text>
+<rect x="1093" y="83" width="25" height="25" rx="4" fill="#dce5eb"/>
+<text x="1129" y="105" font-size="21" fill="#122b3d" font-family="Arial, Liberation Sans, sans-serif" text-anchor="start" font-weight="400">Tie ±1%</text>
+<rect x="1249" y="83" width="25" height="25" rx="4" fill="#c55b3e"/>
+<text x="1285" y="105" font-size="21" fill="#122b3d" font-family="Arial, Liberation Sans, sans-serif" text-anchor="start" font-weight="400">Slower</text>
+<text x="346" y="164" font-size="22" fill="#122b3d" font-family="Arial, Liberation Sans, sans-serif" text-anchor="middle" font-weight="700">adaptive-</text>
+<text x="346" y="189" font-size="22" fill="#122b3d" font-family="Arial, Liberation Sans, sans-serif" text-anchor="middle" font-weight="700">concurrency</text>
+<text x="534" y="164" font-size="22" fill="#122b3d" font-family="Arial, Liberation Sans, sans-serif" text-anchor="middle" font-weight="700">Netflix</text>
+<text x="534" y="189" font-size="22" fill="#122b3d" font-family="Arial, Liberation Sans, sans-serif" text-anchor="middle" font-weight="700">Gradient2</text>
+<text x="722" y="164" font-size="22" fill="#122b3d" font-family="Arial, Liberation Sans, sans-serif" text-anchor="middle" font-weight="700">Netflix</text>
+<text x="722" y="189" font-size="22" fill="#122b3d" font-family="Arial, Liberation Sans, sans-serif" text-anchor="middle" font-weight="700">AIMD</text>
+<text x="910" y="177" font-size="22" fill="#122b3d" font-family="Arial, Liberation Sans, sans-serif" text-anchor="middle" font-weight="700">AdaptivePID</text>
+<text x="1098" y="164" font-size="22" fill="#122b3d" font-family="Arial, Liberation Sans, sans-serif" text-anchor="middle" font-weight="700">Scrapy</text>
+<text x="1098" y="189" font-size="22" fill="#122b3d" font-family="Arial, Liberation Sans, sans-serif" text-anchor="middle" font-weight="700">AutoThrottle</text>
+<text x="1286" y="164" font-size="22" fill="#122b3d" font-family="Arial, Liberation Sans, sans-serif" text-anchor="middle" font-weight="700">Botocore</text>
+<text x="1286" y="189" font-size="22" fill="#122b3d" font-family="Arial, Liberation Sans, sans-serif" text-anchor="middle" font-weight="700">adaptive</text>
+<text x="44" y="245" font-size="24" fill="#122b3d" font-family="Arial, Liberation Sans, sans-serif" text-anchor="start" font-weight="400">Fast API</text>
+<rect x="255" y="207" width="182" height="57" rx="6" fill="#e6ecf1"/>
+<text x="346" y="245" font-size="24" fill="#122b3d" font-family="Arial, Liberation Sans, sans-serif" text-anchor="middle" font-weight="700">0.0%</text>
+<rect x="443" y="207" width="182" height="57" rx="6" fill="#e6ecf1"/>
+<text x="534" y="245" font-size="24" fill="#122b3d" font-family="Arial, Liberation Sans, sans-serif" text-anchor="middle" font-weight="700">0.0%</text>
+<rect x="631" y="207" width="182" height="57" rx="6" fill="#e6ecf1"/>
+<text x="722" y="245" font-size="24" fill="#122b3d" font-family="Arial, Liberation Sans, sans-serif" text-anchor="middle" font-weight="700">0.0%</text>
+<rect x="819" y="207" width="182" height="57" rx="6" fill="#e6ecf1"/>
+<text x="910" y="245" font-size="24" fill="#122b3d" font-family="Arial, Liberation Sans, sans-serif" text-anchor="middle" font-weight="700">0.0%</text>
+<rect x="1007" y="207" width="182" height="57" rx="6" fill="#e6ecf1"/>
+<text x="1098" y="245" font-size="24" fill="#122b3d" font-family="Arial, Liberation Sans, sans-serif" text-anchor="middle" font-weight="700">0.0%</text>
+<rect x="1195" y="207" width="182" height="57" rx="6" fill="#e6ecf1"/>
+<text x="1286" y="245" font-size="24" fill="#122b3d" font-family="Arial, Liberation Sans, sans-serif" text-anchor="middle" font-weight="700">0.0%</text>
+<text x="44" y="308" font-size="24" fill="#122b3d" font-family="Arial, Liberation Sans, sans-serif" text-anchor="start" font-weight="400">Slow API</text>
+<rect x="255" y="270" width="182" height="57" rx="6" fill="#006e64"/>
+<text x="346" y="308" font-size="24" fill="white" font-family="Arial, Liberation Sans, sans-serif" text-anchor="middle" font-weight="700">+46.7%</text>
+<rect x="443" y="270" width="182" height="57" rx="6" fill="#c46f59"/>
+<text x="534" y="308" font-size="24" fill="white" font-family="Arial, Liberation Sans, sans-serif" text-anchor="middle" font-weight="700">−20.2%</text>
+<rect x="631" y="270" width="182" height="57" rx="6" fill="#c46f59"/>
+<text x="722" y="308" font-size="24" fill="white" font-family="Arial, Liberation Sans, sans-serif" text-anchor="middle" font-weight="700">−20.2%</text>
+<rect x="819" y="270" width="182" height="57" rx="6" fill="#c46d57"/>
+<text x="910" y="308" font-size="24" fill="white" font-family="Arial, Liberation Sans, sans-serif" text-anchor="middle" font-weight="700">−20.5%</text>
+<rect x="1007" y="270" width="182" height="57" rx="6" fill="#efcdbf"/>
+<text x="1098" y="308" font-size="24" fill="#122b3d" font-family="Arial, Liberation Sans, sans-serif" text-anchor="middle" font-weight="700">−3.3%</text>
+<rect x="1195" y="270" width="182" height="57" rx="6" fill="#c36c56"/>
+<text x="1286" y="308" font-size="24" fill="white" font-family="Arial, Liberation Sans, sans-serif" text-anchor="middle" font-weight="700">−20.9%</text>
+<text x="44" y="371" font-size="24" fill="#122b3d" font-family="Arial, Liberation Sans, sans-serif" text-anchor="start" font-weight="400">Latency shift</text>
+<rect x="255" y="333" width="182" height="57" rx="6" fill="#63aba2"/>
+<text x="346" y="371" font-size="24" fill="#122b3d" font-family="Arial, Liberation Sans, sans-serif" text-anchor="middle" font-weight="700">+13.6%</text>
+<rect x="443" y="333" width="182" height="57" rx="6" fill="#da9f8d"/>
+<text x="534" y="371" font-size="24" fill="#122b3d" font-family="Arial, Liberation Sans, sans-serif" text-anchor="middle" font-weight="700">−10.7%</text>
+<rect x="631" y="333" width="182" height="57" rx="6" fill="#d08a76"/>
+<text x="722" y="371" font-size="24" fill="#122b3d" font-family="Arial, Liberation Sans, sans-serif" text-anchor="middle" font-weight="700">−14.6%</text>
+<rect x="819" y="333" width="182" height="57" rx="6" fill="#d08a76"/>
+<text x="910" y="371" font-size="24" fill="#122b3d" font-family="Arial, Liberation Sans, sans-serif" text-anchor="middle" font-weight="700">−14.7%</text>
+<rect x="1007" y="333" width="182" height="57" rx="6" fill="#e3b2a2"/>
+<text x="1098" y="371" font-size="24" fill="#122b3d" font-family="Arial, Liberation Sans, sans-serif" text-anchor="middle" font-weight="700">−7.3%</text>
+<rect x="1195" y="333" width="182" height="57" rx="6" fill="#d08976"/>
+<text x="1286" y="371" font-size="24" fill="#122b3d" font-family="Arial, Liberation Sans, sans-serif" text-anchor="middle" font-weight="700">−14.7%</text>
+<text x="44" y="434" font-size="24" fill="#122b3d" font-family="Arial, Liberation Sans, sans-serif" text-anchor="start" font-weight="700">Congestion</text>
+<rect x="255" y="396" width="182" height="57" rx="6" fill="#8ec5be"/>
+<text x="346" y="434" font-size="24" fill="#122b3d" font-family="Arial, Liberation Sans, sans-serif" text-anchor="middle" font-weight="700">+7.5%</text>
+<rect x="443" y="396" width="182" height="57" rx="6" fill="#3c938a"/>
+<text x="534" y="434" font-size="24" fill="white" font-family="Arial, Liberation Sans, sans-serif" text-anchor="middle" font-weight="700">+20.0%</text>
+<rect x="631" y="396" width="182" height="57" rx="6" fill="#28867d"/>
+<text x="722" y="434" font-size="24" fill="white" font-family="Arial, Liberation Sans, sans-serif" text-anchor="middle" font-weight="700">+23.6%</text>
+<rect x="819" y="396" width="182" height="57" rx="6" fill="#22837a"/>
+<text x="910" y="434" font-size="24" fill="white" font-family="Arial, Liberation Sans, sans-serif" text-anchor="middle" font-weight="700">+24.5%</text>
+<rect x="1007" y="396" width="182" height="57" rx="6" fill="#348e85"/>
+<text x="1098" y="434" font-size="24" fill="white" font-family="Arial, Liberation Sans, sans-serif" text-anchor="middle" font-weight="700">+21.4%</text>
+<rect x="1195" y="396" width="182" height="57" rx="6" fill="#006e64"/>
+<text x="1286" y="434" font-size="24" fill="white" font-family="Arial, Liberation Sans, sans-serif" text-anchor="middle" font-weight="700">+61.1%</text>
+<text x="44" y="497" font-size="24" fill="#122b3d" font-family="Arial, Liberation Sans, sans-serif" text-anchor="start" font-weight="400">Mixed pools</text>
+<rect x="255" y="459" width="182" height="57" rx="6" fill="#b3dcd5"/>
+<text x="346" y="497" font-size="24" fill="#122b3d" font-family="Arial, Liberation Sans, sans-serif" text-anchor="middle" font-weight="700">+3.2%</text>
+<rect x="443" y="459" width="182" height="57" rx="6" fill="#efcdbf"/>
+<text x="534" y="497" font-size="24" fill="#122b3d" font-family="Arial, Liberation Sans, sans-serif" text-anchor="middle" font-weight="700">−3.4%</text>
+<rect x="631" y="459" width="182" height="57" rx="6" fill="#efcdbf"/>
+<text x="722" y="497" font-size="24" fill="#122b3d" font-family="Arial, Liberation Sans, sans-serif" text-anchor="middle" font-weight="700">−3.4%</text>
+<rect x="819" y="459" width="182" height="57" rx="6" fill="#f2d3c6"/>
+<text x="910" y="497" font-size="24" fill="#122b3d" font-family="Arial, Liberation Sans, sans-serif" text-anchor="middle" font-weight="700">−2.6%</text>
+<rect x="1007" y="459" width="182" height="57" rx="6" fill="#f8e0d4"/>
+<text x="1098" y="497" font-size="24" fill="#122b3d" font-family="Arial, Liberation Sans, sans-serif" text-anchor="middle" font-weight="700">−1.2%</text>
+<rect x="1195" y="459" width="182" height="57" rx="6" fill="#ecc7b9"/>
+<text x="1286" y="497" font-size="24" fill="#122b3d" font-family="Arial, Liberation Sans, sans-serif" text-anchor="middle" font-weight="700">−4.2%</text>
+<text x="44" y="560" font-size="24" fill="#122b3d" font-family="Arial, Liberation Sans, sans-serif" text-anchor="start" font-weight="400">HTTP 429</text>
+<rect x="255" y="522" width="182" height="57" rx="6" fill="#026f65"/>
+<text x="346" y="560" font-size="24" fill="white" font-family="Arial, Liberation Sans, sans-serif" text-anchor="middle" font-weight="700">+30.7%</text>
+<rect x="443" y="522" width="182" height="57" rx="6" fill="#e3b2a2"/>
+<text x="534" y="560" font-size="24" fill="#122b3d" font-family="Arial, Liberation Sans, sans-serif" text-anchor="middle" font-weight="700">−7.4%</text>
+<rect x="631" y="522" width="182" height="57" rx="6" fill="#e3b2a2"/>
+<text x="722" y="560" font-size="24" fill="#122b3d" font-family="Arial, Liberation Sans, sans-serif" text-anchor="middle" font-weight="700">−7.4%</text>
+<rect x="819" y="522" width="182" height="57" rx="6" fill="#e2b2a1"/>
+<text x="910" y="560" font-size="24" fill="#122b3d" font-family="Arial, Liberation Sans, sans-serif" text-anchor="middle" font-weight="700">−7.5%</text>
+<rect x="1007" y="522" width="182" height="57" rx="6" fill="#e2b1a0"/>
+<text x="1098" y="560" font-size="24" fill="#122b3d" font-family="Arial, Liberation Sans, sans-serif" text-anchor="middle" font-weight="700">−7.6%</text>
+<rect x="1195" y="522" width="182" height="57" rx="6" fill="#e2b1a1"/>
+<text x="1286" y="560" font-size="24" fill="#122b3d" font-family="Arial, Liberation Sans, sans-serif" text-anchor="middle" font-weight="700">−7.5%</text>
+<text x="44" y="623" font-size="24" fill="#122b3d" font-family="Arial, Liberation Sans, sans-serif" text-anchor="start" font-weight="400">Outage</text>
+<rect x="255" y="585" width="182" height="57" rx="6" fill="#006e64"/>
+<text x="346" y="623" font-size="24" fill="white" font-family="Arial, Liberation Sans, sans-serif" text-anchor="middle" font-weight="700">+42.4%</text>
+<rect x="443" y="585" width="182" height="57" rx="6" fill="#d99d8b"/>
+<text x="534" y="623" font-size="24" fill="#122b3d" font-family="Arial, Liberation Sans, sans-serif" text-anchor="middle" font-weight="700">−10.9%</text>
+<rect x="631" y="585" width="182" height="57" rx="6" fill="#d99d8b"/>
+<text x="722" y="623" font-size="24" fill="#122b3d" font-family="Arial, Liberation Sans, sans-serif" text-anchor="middle" font-weight="700">−11.1%</text>
+<rect x="819" y="585" width="182" height="57" rx="6" fill="#d89b89"/>
+<text x="910" y="623" font-size="24" fill="#122b3d" font-family="Arial, Liberation Sans, sans-serif" text-anchor="middle" font-weight="700">−11.4%</text>
+<rect x="1007" y="585" width="182" height="57" rx="6" fill="#dba18f"/>
+<text x="1098" y="623" font-size="24" fill="#122b3d" font-family="Arial, Liberation Sans, sans-serif" text-anchor="middle" font-weight="700">−10.3%</text>
+<rect x="1195" y="585" width="182" height="57" rx="6" fill="#d79987"/>
+<text x="1286" y="623" font-size="24" fill="#122b3d" font-family="Arial, Liberation Sans, sans-serif" text-anchor="middle" font-weight="700">−11.7%</text>
+<text x="44" y="686" font-size="24" fill="#122b3d" font-family="Arial, Liberation Sans, sans-serif" text-anchor="start" font-weight="400">Slow writer</text>
+<rect x="255" y="648" width="182" height="57" rx="6" fill="#f8e2d6"/>
+<text x="346" y="686" font-size="24" fill="#122b3d" font-family="Arial, Liberation Sans, sans-serif" text-anchor="middle" font-weight="700">−1.02%</text>
+<rect x="443" y="648" width="182" height="57" rx="6" fill="#f8e0d4"/>
+<text x="534" y="686" font-size="24" fill="#122b3d" font-family="Arial, Liberation Sans, sans-serif" text-anchor="middle" font-weight="700">−1.2%</text>
+<rect x="631" y="648" width="182" height="57" rx="6" fill="#94c9c1"/>
+<text x="722" y="686" font-size="24" fill="#122b3d" font-family="Arial, Liberation Sans, sans-serif" text-anchor="middle" font-weight="700">+6.7%</text>
+<rect x="819" y="648" width="182" height="57" rx="6" fill="#8bc3bc"/>
+<text x="910" y="686" font-size="24" fill="#122b3d" font-family="Arial, Liberation Sans, sans-serif" text-anchor="middle" font-weight="700">+7.9%</text>
+<rect x="1007" y="648" width="182" height="57" rx="6" fill="#f7e0d3"/>
+<text x="1098" y="686" font-size="24" fill="#122b3d" font-family="Arial, Liberation Sans, sans-serif" text-anchor="middle" font-weight="700">−1.2%</text>
+<rect x="1195" y="648" width="182" height="57" rx="6" fill="#f7e0d3"/>
+<text x="1286" y="686" font-size="24" fill="#122b3d" font-family="Arial, Liberation Sans, sans-serif" text-anchor="middle" font-weight="700">−1.2%</text>
+<text x="44" y="759" font-size="21" fill="#496577" font-family="Arial, Liberation Sans, sans-serif" text-anchor="start" font-weight="400">Positive values mean shorter batch time. Colors saturate at ±31%.</text>
+<text x="1392" y="759" font-size="19" fill="#496577" font-family="Arial, Liberation Sans, sans-serif" text-anchor="end" font-weight="700">OFFLINE SIMULATION</text>
+</svg>
