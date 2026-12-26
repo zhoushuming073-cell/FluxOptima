@@ -1,96 +1,71 @@
 <p align="center">
-  <img src="docs/assets/fluxoptima.svg" width="100%" alt="FluxOptima 自适应 API 下载调度器">
+  <img src="docs/assets/fluxoptima.svg" width="100%" alt="FluxOptima — Stop guessing how many workers you need.">
 </p>
 
-<p align="center">
-  <a href="README.md"><strong>English</strong></a> &nbsp; · &nbsp;
-  <a href="arena/README.md">实验报告</a> &nbsp; · &nbsp;
-  <a href="arena/results/trials.csv">560 场原始数据</a> &nbsp; · &nbsp;
-  <a href="arena/README.md#复现">复现实验</a> &nbsp; · &nbsp;
-  <a href="LICENSE">MIT</a>
-</p>
+[English](README.md) · [实验设计与全表](arena/v02/README.md) · [逐场数据](arena/v02/trials.csv) · [MIT](LICENSE)
 
-**FluxOptima 会边下载，边试出合适的并发量。** 开发者提供待下载的分页任务和每个资源池的请求额度。调度器用真实任务试探新配置，结合成功页数、写入行数和响应延迟做判断，收益不足时自动回退。
+# FluxOptima v0.2.0
 
-**Python 3.10+** · **运行时零外部依赖** · **实验版 v0.1.0**
+给出分页任务和各独立配额池每分钟的请求预算，调度器根据成功响应估计并发需求。多开请求带来明显排队、吞吐改善不足时，调度器会回退。
 
-## 共享服务拥塞时，七个控制器中最快
+## 24 组工况，1,008 场模拟
 
-在共享后端拥塞的离线模拟中，FluxOptima 完成 12,000 页的耗时中位数为 **522 秒**。按相同任务逐组配对，较第二名 adaptive-concurrency 节省 **7.5%**，较 Netflix Gradient2 节省 **20.0%**。
+**按 24 组工况等权汇总，相对 6 个外部控制器分别节省 3.83% 至 25.76% 的整批时间。** 参赛的是用户直接调用的默认配置。每批 12,000 页，8 类场景 × 3 档服务耗时 × 6 个配对种子 × 7 个控制器。所有批次均通过完整性、重复写入与配额检查。
 
-![在共享服务拥塞场景下，FluxOptima 的模拟完成时间最短](arena/results/congestion.png)
+![完整工况与移除拥塞后的对比](arena/v02/overview.png)
 
-本轮使用一个固定的**仅调并发**配置，对比来自五个项目的六个外部控制器。它保持八个独立资源池全部启用，从 32 并发开始，在 16 至 80 之间调整。库的默认配置还会轮测参与工作的资源池数量。要重现图中成绩，请使用[本轮实验入口](arena/run.py)。
+**强项是服务端已经排队、却没有返回 429 的情况。** 标准档共享拥塞下，FluxOptima 的整批耗时中位数为 479.1 秒，次名 adaptive-concurrency 为 563.1 秒，配对节省 14.84%。代价是平均在途请求从对手的 32.0 增至 40.2，P95 从 1.70 秒增至 1.86 秒。
 
-八个场景中，FluxOptima **一次独立第一，一次并列第一，六次落后于最快对手**。
+**优势依赖工况分布。** 低延迟档有 5 个对手略快，差距都小于 1%。去掉三组共享拥塞，Gradient2 和 Botocore 反超。对 Botocore 的综合优势主要来自两次大胜，另有 10 组落后。
 
-### 为什么拥塞场景值得看
+| 外部控制器 | 0.7× | 1.0× | 1.4× | 综合节省 | 去掉拥塞 | 胜 / 平 / 负 |
+|---|---:|---:|---:|---:|---:|---:|
+| adaptive-concurrency | +13.73% | +25.72% | +36.14% | **+25.76%** | +27.74% | 19 / 5 / 0 |
+| Netflix Gradient2 | -0.47% | +3.70% | +8.09% | **+3.83%** | -0.27% | 4 / 17 / 3 |
+| Netflix AIMD | -0.63% | +4.82% | +11.83% | **+5.48%** | +1.43% | 6 / 13 / 5 |
+| AdaptivePID | -0.61% | +5.19% | +23.09% | **+9.81%** | +6.22% | 8 / 10 / 6 |
+| Scrapy AutoThrottle | -0.22% | +6.39% | +12.68% | **+6.43%** | +3.03% | 10 / 12 / 2 |
+| Botocore adaptive | -0.97% | +11.44% | +11.63% | **+7.55%** | -1.00% | 2 / 12 / 10 |
 
-这套模拟服务在超过 36 个在途请求后开始明显变慢。FluxOptima 在该场景平均有 42.3 个请求在途，Botocore 为 78.7 个。服务只表现为延迟上升，全程没有返回 HTTP 429。Botocore 的额外节流机制因此没有启动，两者出现了 **61.1%** 的最大耗时差异。
+正值代表 FluxOptima 耗时更少。每格先取同种子耗时比的中位数，跨工况再取几何平均。胜平负按 ±1% 划分。Scrapy、Botocore 控制请求节奏，其余对手控制并发。所有项目共用派发器，虚拟时钟不计控制器自身计算开销。结果只适用于本模拟。
 
-整批完成得快，也有代价。FluxOptima 的单次请求 P95 为 **4.21 秒**，第二名 adaptive-concurrency 为 **1.70 秒**。如果任务更看重单次请求延迟，后者在这项指标上更好。
+![全部 144 个配对比较](arena/v02/matrix.png)
 
-## 八个场景，48 组正面对比
+## 吞吐与资源代价
 
-与功能相近的 adaptive-concurrency 相比，FluxOptima 取得 **6 胜 1 平 1 负**，综合节省时间 **20.1%**。慢响应场景的差距最大，批次耗时中位数从 1,115.5 秒降至 594.3 秒。但在同一场景里，另有四个控制器用时低于 495 秒。
+| 控制器 | 整批秒数 ↓ | 百万行/分 ↑ | 请求 P95 秒 ↓ | 平均在途 ↓ | 峰值在途 | 429 总数 |
+|---|---:|---:|---:|---:|---:|---:|
+| FluxOptima | 583.1 | 3.636 | 3.47 | 45.89 | 80 | 36 |
+| adaptive-concurrency | 805.1 | 2.780 | 3.07 | 28.88 | 37 | 36 |
+| Netflix Gradient2 | 616.6 | 3.538 | 4.31 | 49.98 | 80 | 36 |
+| Netflix AIMD | 633.7 | 3.502 | 4.30 | 45.80 | 80 | 36 |
+| AdaptivePID | 687.0 | 3.414 | 4.26 | 43.64 | 80 | 36 |
+| Scrapy AutoThrottle | 631.1 | 3.439 | 4.23 | 46.97 | 80 | 36 |
+| Botocore adaptive | 667.1 | 3.477 | 4.53 | 53.50 | 80 | 36 |
 
-![48 组配对结果。绿色为 FluxOptima 更快，橙色为对手更快。](docs/assets/peer-matrix.svg)
+前四个数值列取 24 组中位数的算术平均，P95 在每场成功请求内计算。峰值与 429 总数覆盖各自的 144 场。在途请求数反映并发占用，本轮未测 CPU、内存或电耗。
 
-| 对手 | FluxOptima 最佳场景 | 最高节省 | 八场综合 | 胜 / 平 / 负 |
-|---|---|---:|---:|:---:|
-| adaptive-concurrency | 慢响应 | **46.7%** | **+20.1%** | 6 / 1 / 1 |
-| Botocore adaptive | 服务拥塞 | **61.1%** | **+4.7%** | 1 / 1 / 6 |
-| Scrapy AutoThrottle | 服务拥塞 | 21.4% | −0.7% | 1 / 1 / 6 |
-| AdaptivePID | 服务拥塞 | 24.5% | −2.1% | 2 / 1 / 5 |
-| Netflix AIMD | 服务拥塞 | 23.6% | −2.4% | 2 / 1 / 5 |
-| Netflix Gradient2 | 服务拥塞 | 20.0% | −3.6% | 1 / 1 / 6 |
+## 算法与接入
 
-正数表示 FluxOptima 用时更短。最高节省按对手分别取八场中的最佳值。综合结果对八个场景的配对耗时比取等权几何平均，再换算为节省百分比。胜平负以未四舍五入的数据判断，差异在 ±1% 内记为平局。
+默认每秒检查一次成功请求。调整上限后，只使用新上限下发出的任务，至少观察 4 秒。按池的响应时间中位数和发出速率估算所需并发，小幅变化保持原配置。增加并发后，若延迟升高而容量估计或实测吞吐改善不足，就回退并暂缓扩张。
 
-### 实验怎么做
+独立的[研究记录](https://github.com/zhoushuming073-cell/FluxOptima/tree/390bb87c3832d7be1f503dad0df0fe37c9f552ad/research/feedback)保留假设、建模、开发集修订与留出结果。快速反馈替代更多传感指标的主检验未通过，DEA 前沿筛选也未显示稳定增益。发布版直接使用可观测请求事件，无需拟合或求解线性规划。
 
-**7 个控制器 × 8 个场景 × 10 个新种子，共 560 场模拟。** 每个控制器面对相同的任务清单、请求额度和故障时刻。从冷启动到最后一页写入，预热、探索、排队、退避和重试都计时。逐页核对提交情况，检查重复、漏页、总行数和配额。
-
-所有控制器共用同一个模拟传输与派发层。Scrapy 和 Botocore 调节请求节奏，其余控制器调节在途请求数。结果只反映这些配置在指定服务模型下的调度表现。真实网络、跨语言开销、磁盘性能和各框架的完整客户端均未计时。
-
-| 公开材料 | 内容 |
-|---|---|
-| [完整技术报告](arena/README.md) | 56 组批次耗时、控制器版本与参数、服务模型和评分方法 |
-| [分项指标](arena/README.md#按指标查看全部结果) | P95、吞吐量、平均与峰值在途请求数、429 次数、48 组配对区间 |
-| [原始记录](arena/results/trials.csv) · [统计汇总](arena/results/summary.csv) · [对手成绩](arena/results/scores.csv) | 可下载的 CSV |
-| [服务模拟器](simulation/api.py) · [控制器适配](arena/run.py) · [统计绘图](arena/report.py) | 从任务生成到结果汇总的代码 |
-
-## 快速上手
-
-在仓库根目录执行 `python3 -m pip install .`，也可以直接使用 [fluxoptima.py](fluxoptima.py)。
+在仓库根目录运行 `python3 -m pip install .`，也可直接复制 [fluxoptima.py](fluxoptima.py)。
 
 ```python
 from fluxoptima import Scheduler
 
 def fetch(page, group):
-    # 示例计算行数。实际接入时执行一次请求和一次幂等写入。
-    return len(range(page * 50, (page + 1) * 50))
+    # Replace with one bounded request and an idempotent write.
+    rows = range(page * 50, (page + 1) * 50)
+    return len(rows)
 
 with Scheduler(limits=[200] * 8) as scheduler:
     print(scheduler.run(range(16), fetch))  # 800
 ```
 
-短示例用于验证派发流程，长期任务才能积累足够的调参样本。每个池代表一份独立授权的额度，共享额度的凭证应归入同一池。回调需要自行设置网络超时，遇到限流可抛出 `fluxoptima.Throttled(retry_after=秒数)`。分页游标、去重和断点恢复由调用方负责。
 
-### 复现 560 场对照实验
+每个配额池必须独立授权，共享限额的凭据归为同一池。回调需保证线程安全，单次只发一个请求，自行设置超时、幂等写入和断点。遇到限流抛出 `fluxoptima.Throttled(retry_after=秒数)`。默认重试两次，任务可能转到其他可用池。滚动限额与冷却状态只保留在当前实例内。
 
-参考环境为 Python 3.12 和 Java 21。安装和准备依赖需要联网，模拟运行期间无需 API 密钥。
-
-```sh
-git clone https://github.com/zhoushuming073-cell/FluxOptima.git
-cd FluxOptima
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install -r arena/requirements.txt 'pytest>=8'
-python -m arena.assets
-python -m arena.run --workers 4
-python -m arena.report
-python -m pytest -q
-```
-
-只想从公开数据复算统计结果时，安装 Python 实验依赖后直接运行 `python -m arena.report` 即可。`--workers` 决定同时运行多少场实验，不影响被测控制器的并发上限。
+每批从每池 4 个槽位开始，最多 10 个。默认保持所有池可用，冷却时单独暂停。数据库保存最近决策快照，默认新批次重新估算。兼容旧行为可传 `classic=True`。[复现命令与完整配置](arena/v02/README.md)

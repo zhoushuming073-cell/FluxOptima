@@ -12,7 +12,7 @@ from collections.abc import Callable, Sequence
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 from math import ceil
-from statistics import mean
+from statistics import mean, median
 from typing import TypeVar
 
 logger = logging.getLogger(__name__)
@@ -446,14 +446,108 @@ class _Group:
 T = TypeVar("T")
 
 
+class Responsive:
+    """Size in-flight work from paced arrivals and successful service times.
+
+    Inspect completions once a second. A larger budget must earn its place if
+    response times rise. The retry and quota gates stay with the dispatcher.
+    """
+
+    interval = 1.0
+
+    def __init__(self, db, now, count):
+        self.db = db
+        self.pool = self
+        self.count = count
+        self.cap = 4 * count
+        self.changed = now
+        self.reference = None
+        self.hold = now
+        self.anchor = None
+        self.baseline = None
+        self.observed = [None] * count
+        self.reason = "start"
+
+    def _set(self, now, cap, reason):
+        self.cap = min(10 * self.count, max(1, cap))
+        self.changed = now
+        self.reason = reason
+        logger.info("Concurrency limit %d (%s)", self.cap, reason)
+
+    def tick(self, now, samples, groups, active, *_):
+        # Exclude jobs started under the previous cap. During a stall there
+        # is no evidence for increasing the number of outstanding requests.
+        recent = [(t, dt, i) for t, code, dt, _, i in samples
+                  if t > now - 6 and code == 200 and t - dt >= self.changed - 1e-8]
+        if now - self.changed >= 4 and len(recent) >= 2 and recent[-1][0] - recent[0][0] >= 4:
+            self._adjust(now, groups, recent)
+        put(self.db, adaptive=dict(policy="responsive", cap=self.cap, pools=self.count,
+                                   reason=self.reason, testing=self.reference is not None,
+                                   active=active, samples=len(recent)))
+
+    def _adjust(self, now, groups, recent):
+        by_pool = [[] for _ in groups]
+        for _, dt, slot in recent:
+            by_pool[slot].append(dt)
+        # The median resists single slow responses and post-outage bursts.
+        latency = median(dt for _, dt, _ in recent)
+        for i, values in enumerate(by_pool):
+            if values:
+                self.observed[i] = (now, median(values))
+        estimates = [v[1] if v and now - v[0] <= 30 else latency for v in self.observed]
+        loads = [min(10., g.ad.rate / 60 * dt) for g, dt in zip(groups, estimates)]
+        load = sum(loads)
+        # Do not let small, cumulative increases in queueing delay compound
+        # into ever larger targets. Rebase on a large change in service.
+        if self.baseline is not None and load > 1.4 * self.baseline and self.reference is None:
+            # A window spanning two regimes is a poor baseline for a probe.
+            self.baseline = None
+            self.changed = now
+            self.reason = "resample"
+            return
+        if self.baseline is None:
+            self.baseline = load
+        else:
+            self.baseline = min(self.baseline, load)
+        target = min(10 * self.count, ceil(1.08 * self.baseline) + 1)
+        # The dispatcher grants ceil(cap / pool_count) + 2 per pool.
+        # A slow pool may need a large share even when total demand is low.
+        if max(estimates) > 1.5 * latency or max(loads) > 1.5 * load / self.count:
+            target = max(target, (ceil(max(loads)) - 3) * self.count + 1)
+        rate = (len(recent) - 1) / (recent[-1][0] - recent[0][0])
+        if self.reference is not None:
+            cap, base, speed = self.reference
+            self.reference = None
+            self.reason = "accepted"
+            efficiency = (self.cap / cap) * (base / max(latency, 1e-9))
+            if latency > 1.08 * base and (efficiency < 1.05 or rate < 1.06 * speed):
+                self._set(now, cap, "rollback")
+                self.hold, self.anchor = now + 120, base
+                return
+        if self.anchor is not None and (now >= self.hold or
+                                       not .65 * self.anchor <= latency <= 1.5 * self.anchor):
+            self.anchor = None
+        band = max(1, int(.05 * self.cap))
+        if target < self.cap - band:
+            self._set(now, target, "release")
+        elif target > self.cap + band and self.anchor is None and (
+                rate < .975 * sum(g.ad.rate for g in groups) / 60
+                or target - self.cap >= self.count):
+            self.reference = (self.cap, latency, rate)
+            # When every pool needs almost all ten slots, catch up faster.
+            step = 2 * self.count if min(loads) >= 8 else self.count
+            self._set(now, min(target, self.cap + step), "probe")
+
+
 class Scheduler:
     """One synchronous dispatcher, independent rolling windows, bounded I/O workers.
 
     Use a single instance per set of budgets. Pass a dedicated SQLite path to
-    retain confirmed tuning decisions. Quota windows are local to this instance.
+    retain snapshots. Quota windows are local to this instance.
+    Use classic=True for the original tuning policy.
     """
 
-    def __init__(self, limits: Sequence[int], *, database=":memory:", retries=2):
+    def __init__(self, limits: Sequence[int], *, database=":memory:", retries=2, classic=False):
         if not 1 <= len(limits) <= 8 or any(
             type(v) is not int or v < 1 for v in limits
         ):
@@ -461,6 +555,7 @@ class Scheduler:
         if type(retries) is not int or retries < 0:
             raise ValueError("retries must be a nonnegative integer")
         self.groups = [_Group(i, _Budget(v)) for i, v in enumerate(limits)]
+        self.classic = classic
         self.retries = retries
         self.db = sqlite3.connect(database)
         self.db.execute(
@@ -502,7 +597,8 @@ class Scheduler:
         retry = deque()
         total = cursor = 0
         pulse = time.monotonic()
-        control = AutoTune(self.db, pulse, len(self.groups))
+        factory = AutoTune if self.classic else Responsive
+        control = factory(self.db, pulse, len(self.groups))
         with ThreadPoolExecutor(max_workers=10 * len(self.groups)) as pool:
             while cursor < len(jobs) or active or retry:
                 for f in list(active):
@@ -543,7 +639,7 @@ class Scheduler:
                             len(jobs) - cursor + len(active) + len(retry),
                             0,
                         )
-                    pulse = now + 5
+                    pulse = now + getattr(control, "interval", 5)
                 if cursor == len(jobs) and not active and not retry:
                     break
                 enabled = self.groups[: control.pool.count]

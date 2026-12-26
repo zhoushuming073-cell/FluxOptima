@@ -1,3 +1,5 @@
+> 历史实验归档。下文的默认配置与数据对应 v0.1.0。[查看当前版本的评测](v02/README.md)。
+
 # FluxOptima 外部控制器对照实验
 
 [English](../README.md) · [中文发布页](../BENCHMARK.md) · [原始数据](results/trials.csv)

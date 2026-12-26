@@ -102,6 +102,10 @@ class Runner:
         self.api = PageAPI(case, seed, pages)
         self.mode = mode
 
+    def scheduler_options(self):
+        # Preserve the archived tournament's controller injection point.
+        return {"classic": True}
+
     def monotonic(self):
         return self.api.now
 
@@ -134,7 +138,8 @@ class Runner:
     def run(self):
         api = self.api
         with patch.multiple(flux, time=self, wait=self.wait, ThreadPoolExecutor=self.executor,
-                            AutoTune=self.controller), flux.Scheduler([RPM] * POOLS) as scheduler:
+                            AutoTune=self.controller), flux.Scheduler(
+                                [RPM] * POOLS, **self.scheduler_options()) as scheduler:
             rows = scheduler.run(range(len(api.rows)), Request)
         if (rows != sum(api.rows) or not all(api.saved) or api.events or api.inflight
                 or api.violations or api.peak > 80):

@@ -3,111 +3,69 @@
 </p>
 
 <p align="center">
-  <a href="BENCHMARK.md"><strong>中文</strong></a> &nbsp; · &nbsp;
-  <a href="#benchmark-results">Results</a> &nbsp; · &nbsp;
-  <a href="#quickstart">Quickstart</a> &nbsp; · &nbsp;
-  <a href="#reproduce-the-benchmark">Reproduce</a> &nbsp; · &nbsp;
-  <a href="arena/results/trials.csv">Raw data</a> &nbsp; · &nbsp;
+  <a href="BENCHMARK.md"><strong>中文</strong></a> ·
+  <a href="#benchmark-results">Benchmarks</a> ·
+  <a href="#quickstart">Quickstart</a> ·
+  <a href="arena/v02/README.md">Methods</a> ·
+  <a href="arena/v02/trials.csv">Raw data</a> ·
   <a href="LICENSE">MIT</a>
 </p>
 
-**FluxOptima** is a self-tuning Python scheduler for paginated downloads. Give it a queue of pages and a request budget. It tries new concurrency limits on real work, measures successful pages, saved rows and latency, and rolls back changes that don't pay off.
+**FluxOptima v0.2.0** tunes concurrency for paginated downloads. Supply a fetch function and the request budget for each independent quota pool. FluxOptima estimates how many requests should be in flight, probes higher limits and backs off when extra work builds a queue.
 
-**Python 3.10+** · **No runtime dependencies** · **Experimental v0.1.0**
+**Python 3.10+** · **Standard library only** · **Experimental**
 
 ## Benchmark results
 
-**First of seven under simulated backend congestion.** FluxOptima finished 12,000 pages in **522 seconds**, saving 7.5% against the runner-up and 20.0% against Netflix Gradient2. Across eight scenarios it took first outright once, tied for first once and finished behind the leader six times.
+**3.83% to 25.76% less batch time across the full suite** against six external controllers from five projects. We ran the public default on a simulated API, with 12,000 pages per batch, eight scenarios, three service-time multipliers and six paired seeds. All **1,008** runs passed the completion, duplicate and quota checks.
 
-![Shared congestion. FluxOptima completed the batch in 522.0 s, followed by adaptive-concurrency at 564.2 s and Netflix Gradient2 at 651.8 s.](arena/results/congestion.png)
+![Suite savings and the effect of removing congestion](arena/v02/overview.png)
 
-**One profile, 560 runs.** We tested the same concurrency-only profile against six controllers from five projects. It starts at 32 in-flight requests, keeps eight independent pools active and tunes the global limit between 16 and 80. The default library scheduler also tests pool counts. Use the [benchmark runner](arena/run.py) to reproduce the profile shown here.
+**The strongest result comes from a shared backend that slows down under load.** At 1.0×, FluxOptima finished in 479.1 s against 563.1 s for the runner-up, adaptive-concurrency. The paired saving was 14.84%. The runner-up used fewer active requests (32.0 vs 40.2) and achieved a lower P95 (1.70 vs 1.86 s).
 
-### Where it wins
+**The ranking changes on lighter workloads.** At 0.7×, five controllers edged ahead by less than 1% in aggregate. Removing the three congestion settings puts Gradient2 and Botocore ahead overall. Against Botocore, just two large wins outweigh ten losses.
 
-The shared backend gets slower once it has more than 36 requests in flight. In this simulation, FluxOptima averaged **42.3** in flight, compared with **78.7** for Botocore adaptive. The backend never returned HTTP 429, so Botocore's extra throttling never activated. This is where the **61.1%** peak saving comes from.
+| Controller | 0.7× | 1.0× | 1.4× | All 24 | Without congestion | W / T / L |
+|---|---:|---:|---:|---:|---:|---:|
+| adaptive-concurrency | +13.73% | +25.72% | +36.14% | **+25.76%** | +27.74% | 19 / 5 / 0 |
+| Netflix Gradient2 | -0.47% | +3.70% | +8.09% | **+3.83%** | -0.27% | 4 / 17 / 3 |
+| Netflix AIMD | -0.63% | +4.82% | +11.83% | **+5.48%** | +1.43% | 6 / 13 / 5 |
+| AdaptivePID | -0.61% | +5.19% | +23.09% | **+9.81%** | +6.22% | 8 / 10 / 6 |
+| Scrapy AutoThrottle | -0.22% | +6.39% | +12.68% | **+6.43%** | +3.03% | 10 / 12 / 2 |
+| Botocore adaptive | -0.97% | +11.44% | +11.63% | **+7.55%** | -1.00% | 2 / 12 / 10 |
 
-There was a cost to finishing first. The runner-up, adaptive-concurrency, delivered a lower request P95 of **1.70 s** versus **4.21 s** for FluxOptima. The chart ranks total batch time.
-
-### All eight scenarios
-
-Against adaptive-concurrency, FluxOptima recorded **6 wins, 1 tie and 1 loss**, saving **20.1%** across the suite. Its largest gain against that controller came on the slow API, where median batch time fell from **1,115.5 s to 594.3 s**. With no congestion penalty, four other controllers finished that same workload in under 495 seconds.
-
-![Paired percentage of batch time saved across all 48 matchups. FluxOptima beat all six peers under congestion and tied all six on the fast API.](docs/assets/peer-matrix.svg)
-
-| External controller | Best scenario for FluxOptima | Peak saving | All eight | W / T / L |
-|:--|:--|--:|--:|:--:|
-| [adaptive-concurrency](https://github.com/aarajh/adaptive-concurrency) | Slow API | **46.7%** | **+20.1%** | 6 / 1 / 1 |
-| [Botocore adaptive](https://github.com/boto/botocore) | Congestion | **61.1%** | **+4.7%** | 1 / 1 / 6 |
-| [Scrapy AutoThrottle](https://github.com/scrapy/scrapy) | Congestion | 21.4% | −0.7% | 1 / 1 / 6 |
-| [AdaptivePID](https://github.com/subratsahu3/adaptive-pid) | Congestion | 24.5% | −2.1% | 2 / 1 / 5 |
-| [Netflix AIMD](https://github.com/Netflix/concurrency-limits) | Congestion | 23.6% | −2.4% | 2 / 1 / 5 |
-| [Netflix Gradient2](https://github.com/Netflix/concurrency-limits) | Congestion | 20.0% | −3.6% | 1 / 1 / 6 |
-
-Positive numbers mean FluxOptima finished sooner. **Peak** selects the best observed scenario separately for each peer. **All eight** weights scenarios equally using the geometric mean of paired time ratios. Results within ±1% count as ties before rounding.
+Positive numbers mean less time for FluxOptima. Each setting uses the median paired time ratio. Aggregates give every setting equal weight via the geometric mean of ratios. A tie means within ±1%. Scrapy and Botocore regulate request timing. All controllers share the same dispatcher. These comparisons cover control decisions in virtual time, excluding framework overhead and real network I/O.
 
 <details>
-<summary><strong>All 56 batch times in seconds</strong></summary>
+<summary><strong>All 144 head-to-head comparisons</strong></summary>
 
-Each cell is the median of ten simulated runs. Bold marks the lowest median before rounding. The raw data also records rows per minute, P95, 429 responses and in-flight counts.
-
-| Scenario | FluxOptima | adaptive-concurrency | Gradient2 | AIMD | AdaptivePID | Scrapy | Botocore |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| Fast API | **469.58** | **469.58** | **469.58** | **469.58** | **469.58** | **469.58** | **469.58** |
-| Slow API | 594.27 | 1,115.52 | 494.38 | 494.29 | 492.99 | 575.03 | **491.73** |
-| Latency shift | 580.84 | 672.97 | 524.50 | 506.81 | **506.41** | 541.06 | 506.46 |
-| Congestion | **522.02** | 564.18 | 651.79 | 682.10 | 691.37 | 663.36 | 1,341.80 |
-| Mixed pools | 561.74 | 580.58 | 543.24 | 543.52 | 547.70 | 555.70 | **539.33** |
-| HTTP 429 | 518.41 | 747.49 | 482.85 | 482.73 | 482.45 | **481.95** | 482.01 |
-| Outage | 569.18 | 988.79 | 513.03 | 512.62 | 511.18 | 516.22 | **509.49** |
-| Slow writer | 1,046.06 | 1,036.45 | 1,035.02 | 1,124.96 | 1,136.34 | **1,033.98** | **1,033.98** |
-
-[560 individual runs](arena/results/trials.csv) · [56 summaries and 95% intervals](arena/results/summary.csv) · [Peer scores](arena/results/scores.csv)
+![Per-setting paired savings for all six peers](arena/v02/matrix.png)
 
 </details>
 
-<details>
-<summary><strong>How the six external controllers were connected</strong></summary>
+### Throughput and cost
 
-All seven policies shared the same dispatch, quota and retry code. The experiment measures decisions in virtual time. CPU time, JVM overhead, network stacks, physical storage and other end-to-end framework costs are outside the model.
+| Controller | Batch s ↓ | M rows/min ↑ | P95 s ↓ | Mean in flight ↓ | Peak | Total 429s |
+|---|---:|---:|---:|---:|---:|---:|
+| FluxOptima | 583.1 | 3.636 | 3.47 | 45.89 | 80 | 36 |
+| adaptive-concurrency | 805.1 | 2.780 | 3.07 | 28.88 | 37 | 36 |
+| Netflix Gradient2 | 616.6 | 3.538 | 4.31 | 49.98 | 80 | 36 |
+| Netflix AIMD | 633.7 | 3.502 | 4.30 | 45.80 | 80 | 36 |
+| AdaptivePID | 687.0 | 3.414 | 4.26 | 43.64 | 80 | 36 |
+| Scrapy AutoThrottle | 631.1 | 3.439 | 4.23 | 46.97 | 80 | 36 |
+| Botocore adaptive | 667.1 | 3.477 | 4.53 | 53.50 | 80 | 36 |
 
-| Controller | Version and settings |
-|---|---|
-| FluxOptima | [ConcurrencyOnly](simulation/run.py#L61-L64), selected using seeds 0–9 before this run. Pool-count probes stay off throughout the batch. |
-| adaptive-concurrency | 0.1.1, upstream `Controller.observe` with the dispatch-time setting. One page per request, so batch size stays at 1. |
-| Netflix Gradient2 and AIMD | `concurrency-limits-core` 0.5.4. Both Java controllers receive dispatch-time in-flight counts, timing in nanoseconds and 429 as a drop. AIMD keeps its 5 s timeout. |
-| AdaptivePID | [5fc06f4](https://github.com/subratsahu3/adaptive-pid/tree/5fc06f4d1a02adbf5b7c737d8da8967daad62b8e), 4,000 ms target RTT and upstream PID gains. |
-| Scrapy AutoThrottle | 2.20.0, per-pool `_adjust_delay` targeting 8 in flight. Initial delay 60/192 s, bounds 0–60 s, no extra random delay. |
-| Botocore adaptive | 1.45.8, one `ClientRateLimiter` per pool with CUBIC, rate tracking and a virtual-clock token bucket. 429 activates throttling. |
+The first four columns after the name average the 24 setting medians. P95 is computed per run on successful requests. Peak and HTTP 429 totals cover all 144 runs per controller. In-flight work is a resource proxy. CPU time, memory and energy were not measured.
 
-Concurrency controllers start at 32 with limits of 16–80. Scrapy and Botocore adjust request pacing and use the shared ceiling of 80. Each controller’s tuning parameters stayed fixed across scenarios. A batch-time contest gives no credit for meeting a latency target or protecting a service.
+[Per-setting data and 95% intervals](arena/v02/summary.csv) · [Aggregate intervals](arena/v02/scores.csv) · [Versions, scenarios and limitations](arena/v02/README.md)
 
-[Adapter source](arena/run.py) · [Dependency versions](arena/requirements.txt) · [External artifacts and checksums](arena/assets.py)
+## What changed
 
-</details>
+The default checks completed requests every second. After a cap change it waits for fresh observations spanning at least four seconds. It uses per-pool median service times, quota rates and completed pages per second to size the next probe. A dead band limits needless changes. When latency rises without sufficient capacity or throughput gains, the controller rolls back and pauses further increases.
 
-<details>
-<summary><strong>Workloads, pairing and uncertainty</strong></summary>
+All configured pools remain eligible, subject to their cooldowns. Each batch starts with four slots per pool, up to ten per pool. For migrations, `classic=True` retains the earlier tuning behavior. The default starts fresh even when a database is supplied.
 
-**7 policies × 8 scenarios × 10 new seeds = 560 runs.** Seeds 100–109 generate matched queues of 12,000 pages with 500, 2,000, 3,500 or 5,000 rows per page and independent latency multipliers from 0.85 to 1.15. The service models were also used during profile selection. The new seeds test different queues within those models.
-
-Each pool permits 200 requests per rolling minute. The dispatcher targets 192, including retries, and allows up to 10 outstanding requests per pool. Every run starts cold. The timer includes warm-up, probes, waiting, retries and the last simulated write. Checks cover page uniqueness, total rows, quotas and outstanding requests.
-
-| Scenario | Simulated behavior |
-|---|---|
-| Fast / slow API | Base response time of 1 s or 3 s. |
-| Latency shift | 1 s → 3.5 s at 180 s → 1 s at 420 s. |
-| Congestion | Base seconds = `1.5 + 0.004 × max(0, in_flight − 36)²`. This curve favors limiting concurrency. |
-| Mixed pools | Two randomly selected pools take 6 s, the other six take 1 s. |
-| HTTP 429 | Two pools reject new requests from 210 s until 255 s and supply a retry delay. |
-| Outage | Responses due between 210 s and 250 s are held until 250 s. Connections survive. |
-| Slow writer | One FIFO writer commits 32,000 rows/s and holds each slot until the write completes. |
-
-The final three scenarios use a 2 s base response time. For each peer and seed, divide FluxOptima time by peer time. The scenario saving is 100 × (1 − median ratio) percent. This can differ from dividing the two displayed medians. The 95% intervals resample paired seeds 5,000 times. They cover scenario-level variation, with no adjustment for multiple comparisons or selecting the largest gain.
-
-[Service model](simulation/api.py) · [Scoring code](arena/report.py) · [Full technical report in Chinese](arena/README.md)
-
-</details>
+A separate [held-out study](https://github.com/zhoushuming073-cell/FluxOptima/tree/390bb87c3832d7be1f503dad0df0fe37c9f552ad/research/feedback) tested feedback delay, sensor count and a DEA frontier filter. The main substitution test missed its threshold. The released controller uses observable request events and has no fitted model or DEA dependency.
 
 ## Quickstart
 
@@ -125,36 +83,22 @@ with Scheduler(limits=[200] * 8) as scheduler:
     print(scheduler.run(range(16), fetch))  # 800
 ```
 
-This short example exercises dispatch. Longer batches give the controller time to tune. With six to eight pools, the default scheduler can also compare pool counts while holding the global concurrency ceiling steady.
+Each callback must be thread-safe, perform one bounded request, save the page idempotently and return a nonnegative integer row count. Supply timeouts in your client. Raise `fluxoptima.Throttled(retry_after=seconds)` for a rate limit. The affected pool cools down. The job can retry on any eligible pool after the delay, up to twice by default. Other exceptions propagate after workers drain.
 
-<details>
-<summary><strong>Callback contract, quotas and recovery</strong></summary>
-
-- Each limit represents requests per minute for one independently authorized quota pool. Use one pool for credentials that share a quota. Respect provider rules and any aggregate caps.
-- Replace the callback with one bounded request and a durable write. The callback receives a job and a zero-based group index. It returns the count of rows saved. Set network timeouts in your client.
-- Raise `fluxoptima.Throttled(retry_after=seconds)` on a rate-limit response. The affected pool cools down. The job may run on another eligible pool after the delay. Retries default to two. Other exceptions propagate after outstanding workers drain.
-- Submit independent jobs that are valid on every eligible pool. Keep pagination cursors, data validation, and checkpointing in the adapter. The scheduler assumes one request per callback.
-- Use `Scheduler(limits, database="tuning.sqlite3")` for a dedicated local tuning history. Reuse the same scheduler instance across batches. Quota windows are in memory and have no cross-process coordination. Allow a full quota window and any outstanding provider cooldown to expire before restarting.
-- Inspect `scheduler.status` after a run or enable the `fluxoptima` logger at INFO. Current decision messages are in Chinese.
-
-</details>
+Use 1–8 independently authorized pools. Group credentials sharing a quota together and respect aggregate provider limits. Reuse one scheduler instance across batches. Rolling windows and cooldowns live in memory and do not coordinate across processes or restarts. Keep pagination state, validation and checkpoints in the adapter. An optional dedicated `database="tuning.sqlite3"` stores the latest decision snapshot, available as `scheduler.status`.
 
 ## Reproduce the benchmark
 
-The experiment uses **Python 3.12 and Java 21**. Only setup requires internet access. No API keys or market data are needed.
+From the repository root, use Python 3.12 and Java 21. Setup downloads pinned assets with checksum verification. The simulation runs offline without API keys.
 
 ```sh
-git clone https://github.com/zhoushuming073-cell/FluxOptima.git
-cd FluxOptima
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r arena/requirements.txt 'pytest>=8'
 python -m arena.assets
-python -m arena.run --workers 4
-python -m arena.report
+python -m arena.v02.run --workers 2
+python -m arena.v02.report
 python -m pytest -q
 ```
 
-To inspect the published run without downloading Java artifacts or running new trials, install the Python benchmark dependencies and run `python -m arena.report`. The worker count controls how many independent simulations run at once.
-
-[MIT license](LICENSE) · [Technical report](arena/README.md) · [Trial data](arena/results/trials.csv) · [Tests](arena/test_arena.py)
+To redraw both charts from checked-in data, install the benchmark requirements and run `python -m arena.v02.report`. The library has no benchmark dependencies at runtime.
