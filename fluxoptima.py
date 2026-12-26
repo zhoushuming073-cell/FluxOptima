@@ -446,7 +446,7 @@ class _Group:
 T = TypeVar("T")
 
 
-class Responsive:
+class ResponsiveV2:
     """Size in-flight work from paced arrivals and successful service times.
 
     Inspect completions once a second. A larger budget must earn its place if
@@ -537,6 +537,116 @@ class Responsive:
             # When every pool needs almost all ten slots, catch up faster.
             step = 2 * self.count if min(loads) >= 8 else self.count
             self._set(now, min(target, self.cap + step), "probe")
+
+
+@dataclass
+class _Window:
+    mid: float
+    rate: float
+    latency: float
+
+
+@dataclass
+class _Probe:
+    before: _Window
+    original: int
+    higher: int
+    started: float
+    during: _Window | None = None
+
+
+class Responsive(ResponsiveV2):
+    """Test stale caps with an A-B-A comparison using completed work only."""
+
+    def __init__(self, db, now, count):
+        super().__init__(db, now, count)
+        self.witness = None
+        self.probe = None
+        self.retry_at = now
+
+    def tick(self, now, samples, groups, active, *args):
+        if self.probe and (now - self.probe.started >= 30 or
+                           any(g.ad.block > now for g in groups)):
+            self._finish(now, False)
+        super().tick(now, samples, groups, active, *args)
+
+    def _finish(self, now, keep, demand=None):
+        trial = self.probe
+        self.probe = self.reference = None
+        if keep:
+            # Never train on a queue created by the larger cap.
+            self.baseline = demand
+            self.anchor = None
+            self._set(now, trial.higher, "verified")
+        else:
+            self._set(now, trial.original, "rejected")
+            self.retry_at = now + 30
+
+    def _compare(self, now, window, groups, recent):
+        trial = self.probe
+        if trial.during is None:
+            trial.during = window
+            self._set(now, trial.original, "recheck")
+            return
+        # Interpolate the two same-cap observations to the midpoint of B.
+        # This cancels an additive linear time trend, absent carryover.
+        a, b = trial.before, trial.during
+        weight = (b.mid - a.mid) / (window.mid - a.mid)
+        rate = a.rate + weight * (window.rate - a.rate)
+        latency = a.latency + weight * (window.latency - a.latency)
+        margin = min(.04, .4 * (trial.higher / trial.original - 1))
+        by_pool = [[] for _ in groups]
+        for _, dt, slot in recent:
+            by_pool[slot].append(dt)
+        if not all(by_pool):
+            self._finish(now, False)
+            return
+        # A2 provides a current, same-cap baseline after service has drifted.
+        demand = sum(min(10., g.ad.rate / 60 * median(v)) for g, v in zip(groups, by_pool))
+        keep = b.rate >= rate * (1 + margin) and b.latency <= 1.08 * latency
+        self._finish(now, keep, demand)
+
+    def _adjust(self, now, groups, recent):
+        first, last = recent[0][0], recent[-1][0]
+        window = _Window((first + last) / 2, (len(recent)-1) / (last-first),
+                         median(dt for _, dt, _ in recent))
+        if self.probe:
+            self._compare(now, window, groups, recent)
+            return
+
+        previous = self.changed
+        super()._adjust(now, groups, recent)
+        budget = sum(g.ad.rate for g in groups) / 60
+        if (self.changed != previous or self.reference is not None or now < self.retry_at
+                or self.cap == 10 * self.count or window.rate >= .95 * budget
+                or sum(g.pending for g in groups) < .85 * self.cap
+                or any(g.ad.block > now for g in groups)
+                or any(not v or v[0] != now for v in self.observed)
+                or (self.anchor is not None and (now - self.changed < 24 or self.hold - now < 16))):
+            self.witness = None
+            return
+
+        demand = sum(min(10., g.ad.rate / 60 * v[1]) for g, v in zip(groups, self.observed))
+        if demand <= self.cap or (self.anchor is None and demand < 1.08 * self.baseline):
+            self.witness = None
+            return
+        if not self.witness:
+            self.witness = (now, demand, window.latency)
+            return
+        start, load, base = self.witness
+        if now - start > 12:
+            self.witness = None
+            return
+        if now - start < 6:
+            return
+        self.witness = None
+        if not .9 * base <= window.latency <= 1.1 * base:
+            return
+        demand = min(load, demand)
+        higher = min(10 * self.count, self.cap + ceil(self.cap / 8), ceil(1.08 * demand) + 1)
+        self.reference = (self.cap, window.latency, window.rate)
+        self.probe = _Probe(window, self.cap, higher, now)
+        self._set(now, higher, "challenge")
 
 
 class Scheduler:

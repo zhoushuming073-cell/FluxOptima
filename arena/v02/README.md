@@ -1,3 +1,5 @@
+> v0.2.0 归档。[当前实验与复现](../v03/README.md)
+
 # FluxOptima v0.2.0 · 复现实验
 
 [发布页](../../BENCHMARK.md) · [原始 1,008 场](trials.csv) · [168 组汇总](summary.csv) · [综合区间](scores.csv) · [运行入口](run.py) · [统计和绘图](report.py)

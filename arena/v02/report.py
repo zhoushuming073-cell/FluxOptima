@@ -11,13 +11,13 @@ METRICS = ("seconds", "rows_min", "p95_s", "mean_active", "peak", "rejected")
 PEERS = list(NAMES)[1:]
 
 
-def load():
-    with (ROOT/"trials.csv").open() as f:
+def load(root=ROOT, seeds=SEEDS):
+    with (root/"trials.csv").open() as f:
         records = list(csv.DictReader(f))
     index = {(float(d["tier"]), d["case"], int(d["seed"]), d["mode"]): d for d in records}
-    if len(index) != len(records) or set(index) != set(product(TIERS, CASES, SEEDS, NAMES)):
+    if len(index) != len(records) or set(index) != set(product(TIERS, CASES, seeds, NAMES)):
         raise ValueError("Incomplete, duplicated or unexpected keys")
-    for seed in SEEDS:
+    for seed in seeds:
         if len({r["rows"] for r in records if int(r["seed"]) == seed}) != 1:
             raise ValueError("Unmatched page content")
     for r in records:
@@ -32,12 +32,12 @@ def saving(ratios):
     return 100*(1-np.exp(np.log(ratios).mean(axis=-1)))
 
 
-def score(index):
+def score(index, seeds=SEEDS):
     summary, overall = [], []
-    bootstrap = np.random.default_rng(218).integers(0, len(SEEDS), (5000, len(SEEDS)))
+    bootstrap = np.random.default_rng(218).integers(0, len(seeds), (5000, len(seeds)))
     for mode in NAMES:
         data = np.array([[float(index[t, c, s, "flux"]["seconds"]) /
-                          float(index[t, c, s, mode]["seconds"]) for s in SEEDS] for t, c in CELLS])
+                          float(index[t, c, s, mode]["seconds"]) for s in seeds] for t, c in CELLS])
         ratios = np.median(data, axis=1)
         intervals = np.median(data[:, bootstrap], axis=2).T
         lo, hi = np.percentile(saving(intervals), [2.5, 97.5])
@@ -48,7 +48,7 @@ def score(index):
                             all_pct=saving(ratios), low=lo, high=hi, ex_congestion=saving(ratios[rest]),
                             wins=win, ties=len(CELLS)-win-loss, losses=loss))
         for i, (t, case) in enumerate(CELLS):
-            records = [index[t, case, seed, mode] for seed in SEEDS]
+            records = [index[t, case, seed, mode] for seed in seeds]
             vals = {k: median(float(r[k]) for r in records) for k in METRICS}
             ci = np.percentile(100*(1-intervals[:, i]), [2.5, 97.5])
             summary.append(dict(tier=t, case=case, mode=mode, **vals,
@@ -56,7 +56,7 @@ def score(index):
     return summary, overall
 
 
-def plot(summary, overall):
+def plot(summary, overall, root=ROOT, version="v0.2.0", count=6):
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -64,11 +64,11 @@ def plot(summary, overall):
     from matplotlib.patches import FancyBboxPatch
     ink, muted, green, rust = "#102c43", "#526a7f", "#00684f", "#a73c20"
     fig = plt.figure(figsize=(12, 11.7), facecolor="white")
-    fig.text(.04,.958, "FluxOptima    /    v0.2.0     +     Controller benchmarks", color=green,
+    fig.text(.04,.958, f"FluxOptima    /    {version}     +     Controller benchmarks", color=green,
              fontsize=12, weight="bold")
     fig.text(.04,.906, "Batch time saved against each controller", color=ink,
              fontsize=24, weight="bold")
-    fig.text(.04,.874, "12,000 pages per run    ·    Six matched seeds    ·    Positive values favor FluxOptima",
+    fig.text(.04,.874, f"12,000 pages per run    ·    {count} matched seeds    ·    Positive values favor FluxOptima",
              color=muted, fontsize=13)
     ax = fig.add_axes([.245,.082,.73,.735])
     ax.set(xlim=(0,6), ylim=(26.9,-1.1))
@@ -103,7 +103,7 @@ def plot(summary, overall):
              color=muted, fontsize=11)
     fig.text(.04,.014,"Service-time multipliers apply before writer queues and outages. Color intensity is nonlinear.",
              color=muted, fontsize=11)
-    fig.savefig(ROOT/"matrix.png", dpi=155)
+    fig.savefig(root/"matrix.png", dpi=155)
     plt.close(fig)
     fig = plt.figure(figsize=(11.5, 6.25), facecolor="white")
     fig.text(.036,.913,"How much does congestion change the result?",fontsize=22,weight="bold",color=ink)
@@ -126,17 +126,17 @@ def plot(summary, overall):
             ax.barh(y,x,height=.29,color=color,label=label if i==0 else None)
             ax.text(max(0,x)+.3,y,f"{x:+.2f}%",va="center",fontsize=10.4,color=color if x>=0 else rust,weight="bold")
     ax.legend(loc="lower left",bbox_to_anchor=(0,1),ncol=2,frameon=False,fontsize=11,labelcolor=ink)
-    fig.text(.036,.018,"Simulated API    ·    12,000 pages per run    ·    Equal weights across settings    ·    Six paired seeds",color=muted,fontsize=11)
-    fig.savefig(ROOT/"overview.png", dpi=155)
+    fig.text(.036,.018,f"Simulated API    ·    12,000 pages per run    ·    Equal weights across settings    ·    {count} paired seeds",color=muted,fontsize=11)
+    fig.savefig(root/"overview.png", dpi=155)
     plt.close(fig)
 
 
-def main():
-    summary, overall = score(load())
+def main(root=ROOT, seeds=SEEDS, version="v0.2.0"):
+    summary, overall = score(load(root, seeds), seeds)
     for name, data in (("summary", summary), ("scores", overall)):
-        write(ROOT/(name+".csv"), [{k: round(float(v), 6) if isinstance(v, (np.floating, float))
+        write(root/(name+".csv"), [{k: round(float(v), 6) if isinstance(v, (np.floating, float))
                                     else v for k, v in row.items()} for row in data])
-    plot(summary, overall)
+    plot(summary, overall, root, version, len(seeds))
 
 
 if __name__ == "__main__":

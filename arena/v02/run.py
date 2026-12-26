@@ -1,5 +1,8 @@
 """Matched latency sweep of the shipped default against six external controls."""
 import argparse
+from unittest.mock import patch
+
+import fluxoptima as flux
 import multiprocessing
 from concurrent.futures import ProcessPoolExecutor
 from itertools import product
@@ -14,9 +17,16 @@ ROOT = Path(__file__).resolve().parent
 
 
 class Sweep(Match):
+    def run(self):
+        # Keep historical scores reproducible after the public default changes.
+        if self.mode == "flux":
+            with patch.object(flux, "Responsive", flux.ResponsiveV2):
+                return super().run()
+        return super().run()
+
     def scheduler_options(self):
         if self.mode == "flux":
-            self.policy = None  # no external observer, use the actual default
+            self.policy = None  # no external observer, use the archived default
             return {}
         return super().scheduler_options()
 
