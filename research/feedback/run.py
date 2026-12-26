@@ -64,6 +64,10 @@ def simulate(pred, truth, configs, trace=None):
         p = np.clip(prior+error, 1., TOP)
         f = frontier(p)
         a = np.where(fixed, np.searchsorted(C, fixed), choose(p, f, dea))
+        # Avoid paying for small rank reversals inside a 5% service band.
+        if t:
+            stay = (versions == "v2") & (p[rows, prev] >= .95*p.max(axis=1))
+            a = np.where(stay, prev, a)
         if trace is not None:
             trace.append((a.copy(), p.copy()))
         # Scoring and simulated outcomes are downstream of the decision.
@@ -106,6 +110,8 @@ def save(path, data):
 
 def run(split, champion, destination):
     config = policies(champion)
+    if split == "holdout":
+        config.append(Policy("v1" if champion == "v2" else "v2"))
     seeds = range(100, 106) if split == "dev" else range(1000, 1024)
     model = fit()
     all_rows = []
@@ -120,9 +126,9 @@ def run(split, champion, destination):
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("split", choices=["dev", "holdout"])
-    ap.add_argument("version", choices=["v1"])
+    ap.add_argument("version", choices=["v1", "v2"])
     ap.add_argument("--output", type=Path, default=Path("results"))
     args = ap.parse_args()
-    if args.split == "holdout":
-        ap.error("No challenger frozen yet")
+    if args.split == "holdout" and args.version != "v2":
+        ap.error("v2 selected on development data")
     run(args.split, args.version, args.output)
