@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "fluxoptima"
+version = "0.1.0"
+description = "Feedback-driven scheduling for paginated downloads with independent quotas"
+requires-python = ">=3.10"
+readme = "README.md"
+license = "MIT"
+dependencies = []
+
+[project.urls]
+Repository = "https://github.com/zhoushuming073-cell/FluxOptima"
+
+[project.optional-dependencies]
+test = ["pytest>=8"]
+
+[tool.setuptools]
+py-modules = ["fluxoptima"]

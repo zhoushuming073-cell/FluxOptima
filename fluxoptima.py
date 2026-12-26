@@ -1,0 +1,576 @@
+"""Feedback scheduling for independent quota pools. Python standard library only."""
+
+from __future__ import annotations
+
+import json
+import logging
+import math
+import sqlite3
+import time
+from collections import deque
+from collections.abc import Callable, Sequence
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from dataclasses import dataclass, field
+from math import ceil
+from statistics import mean
+from typing import TypeVar
+
+logger = logging.getLogger(__name__)
+
+
+def get(db, key, default=None):
+    row = db.execute("select value from settings where key=?", (key,)).fetchone()
+    return json.loads(row[0]) if row else default
+
+
+def put(db, **values):
+    db.executemany(
+        "insert or replace into settings(key,value) values (?,?)",
+        [(key, json.dumps(value)) for key, value in values.items()],
+    )
+
+
+SETTLE, MEASURE = 8, 20
+RETEST = 1200
+
+
+def choose(rows, stable):
+    """Paired comparisons against the incumbent, with bounded symbol-mix effects."""
+    groups = {
+        n: [r for r in rows if r["slots"] == n]
+        for n in sorted({r["slots"] for r in rows})
+    }
+    base = groups[stable]
+    results = []
+    for n, pair in groups.items():
+        if len(pair) != 2 or len(base) != 2:
+            raise ValueError("Expected two windows per candidate")
+        gains = []
+        for r, b in zip(pair, base):
+            pages = r["ppm"] / max(1, b["ppm"])
+            # A different mix of sparse symbols can change rows/page independent of speed.
+            volume = r["rows_min"] / b["rows_min"] if b["rows_min"] >= 100000 else pages
+            gains.append(0.6 * pages + 0.4 * max(pages * 0.8, min(pages * 1.2, volume)))
+
+        def avg(field, pair=pair):
+            return mean(x[field] for x in pair)
+
+        eligible = (
+            min(gains) > 1
+            and mean(gains) >= 1.04
+            and avg("ppm") >= 0.98 * mean(b["ppm"] for b in base)
+            and avg("rows_min") >= 0.95 * mean(b["rows_min"] for b in base)
+            and avg("p95") <= max(3, 1.8 * mean(b["p95"] for b in base))
+        )
+        results.append(
+            {
+                "slots": n,
+                "ppm": round(avg("ppm")),
+                "rows_min": round(avg("rows_min")),
+                "p95": round(avg("p95"), 3),
+                "gain": round(mean(gains) - 1, 4),
+                "eligible": eligible or n == stable,
+            }
+        )
+    winner = max((r for r in results if r["eligible"]), key=lambda r: r["gain"])
+    return winner["slots"], results
+
+
+class SlotTune:
+    def __init__(self, db, now, count):
+        self.db = db
+        self.total = count
+        self.started = now
+        self.stable = self.count = min(count, max(5, get(db, "slot_count", count)))
+        self.plan = []
+        self.rows = []
+        self.due = now + max(0, min(RETEST, get(db, "slot_retest", 0) - time.time()))
+        self.until = 0
+        self.last = get(db, "slot_result", {})
+        self.saturated = 0
+
+    def abort(self, now, wait):
+        if self.plan:
+            self.plan = []
+            self.rows = []
+            self.due = now + wait
+        self.count = self.stable
+        self.saturated = 0
+
+    def start(self, now, live):
+        available = len(live)
+        if available != self.total:
+            self.total = available
+            self.count = self.stable = available
+            self.due = now
+        if available <= 5 or now < self.due:
+            return False
+        # Keep 5 as a fallback only when it has at least 8% headroom.
+        # A confirmed five-account incumbent must still get its control windows.
+        load = sum(len(a.times) for a in live)
+        room = sum(a.ad.rate for a in live[:5])
+        include_five = self.stable == 5 or (
+            now - self.started >= 60 and 0 < load < room * 0.92
+        )
+        bounds = (8, 6, 7, 5, 7, 6, 5, 8) if include_five else (8, 6, 7, 6, 7, 8)
+        self.plan = [n for n in bounds if n <= available]
+        if len(self.plan) < 4:
+            self.plan = []
+            self.due = now + 180
+            return False
+        if available == 7:
+            self.plan = [7, 6, 5, 6, 5, 7] if include_five else [7, 6, 6, 7]
+        self.rows = []
+        self.count = self.plan[0]
+        self.until = now + 600
+        return True
+
+    def record(self, now, sample):
+        self.rows.append(dict(sample, ts=int(time.time())))
+        self.plan.pop(0)
+        if self.plan:
+            self.count = self.plan[0]
+            return self.label()
+        winner, summary = choose(self.rows, self.stable)
+        self.last = {
+            "ts": int(time.time()),
+            "previous": self.stable,
+            "chosen": winner,
+            "summary": summary,
+            "windows": self.rows,
+        }
+        self.stable = self.count = winner
+        self.due = now + RETEST
+        put(
+            self.db,
+            slot_count=winner,
+            slot_result=self.last,
+            slot_retest=time.time() + RETEST,
+        )
+        logger.info(
+            "账号试测结束 · 采用 %d 个账号 · %d 个采样窗口", winner, len(self.rows)
+        )
+        return f"两轮完成，采用 {winner} 个账号"
+
+    def label(self):
+        return f"账号试测 {len(self.rows) + 1}/{len(self.rows) + len(self.plan)} · {self.count} 个账号"
+
+    def state(self, now):
+        return {
+            "selected": self.count,
+            "stable_slots": self.stable,
+            "available": self.total,
+            "slot_testing": bool(self.plan),
+            "slot_candidates": sorted(set(self.plan)),
+            "slot_wait": max(0, round(self.due - now)),
+            "slot_windows": self.rows if self.plan else [],
+        }
+
+    def expand_if_full(self, now, live):
+        # A faster connection may make the reduced pool the new bottleneck.
+        if self.count >= len(live) or self.plan:
+            self.saturated = 0
+            return False
+        full = all(len(a.times) >= a.ad.rate * 0.965 for a in live[: self.count])
+        self.saturated = self.saturated + 1 if full else 0
+        if self.saturated < 4:
+            return False
+        self.count = self.stable = len(live)
+        self.saturated = 0
+        self.due = now + 180
+        put(self.db, slot_count=self.count, slot_retest=time.time() + 180)
+        return True
+
+
+LOW, HIGH = 16, 80
+WARMUP, SAMPLE = 12, 45
+
+
+class AutoTune:
+    """Separate the last validated limit (durable) from a temporary probe."""
+
+    def __init__(self, db, now, count=0):
+        self.pool = SlotTune(db, now, count) if count else None
+        self.db = db
+        self.stable = min(HIGH, max(LOW, int(get(db, "parallel_cap", 32))))
+        self.cap = self.stable
+        self.reference = None
+        self.direction = 1
+        self.step = 16
+        self.misses = 0
+        self.phase_key = None
+        self.cooldown = now
+        self.reason = "测量当前速度"
+        self.history = get(db, "auto_history", [])[-20:]
+        self.reset(now)
+
+    def reset(self, now):
+        self.since = now + (SETTLE if self.pool and self.pool.plan else WARMUP)
+        self.load = []
+        self.last_check = now
+
+    def save(self, now):
+        put(
+            self.db,
+            parallel_cap=self.stable,
+            auto_history=self.history,
+            adaptive=dict(
+                stable=self.stable,
+                cap=self.cap,
+                testing=self.reference is not None,
+                reason=self.reason,
+                low=LOW,
+                high=HIGH,
+                wait=max(0, round(self.cooldown - now)),
+                **(self.pool.state(now) if self.pool else {}),
+            ),
+        )
+
+    def cancel(self, now, reason, wait=60, reduce=False):
+        if self.pool:
+            self.pool.abort(now, wait)
+        if reduce:
+            self.stable = max(LOW, self.stable - 8)
+        self.cap = self.stable
+        self.reference = None
+        self.reason = reason
+        self.cooldown = now + wait
+        self.reset(now)
+
+    @staticmethod
+    def improves(old, new):
+        # Never chase more requests by accepting markedly fewer bars or long stalls.
+        gain = new["ppm"] / max(1, old["ppm"])
+        volume_ok = new["rows_min"] >= old["rows_min"] * 0.90
+        if new["cap"] > old["cap"]:
+            return (
+                gain >= 1.035 and volume_ok and new["p95"] <= max(3, old["p95"] * 1.8)
+            )
+        return volume_ok and (
+            gain >= 1.035 or (gain >= 0.98 and new["p95"] < old["p95"] * 0.90)
+        )
+
+    def decide(self, now, sample):
+        old = self.reference
+        tested = self.cap
+        if self.pool and self.pool.plan:
+            self.reason = self.pool.record(now, sample)
+            if not self.pool.plan:
+                self.stable = self.cap = min(self.cap, 10 * self.pool.count)
+                self.cooldown = now + 45
+                self.misses = 0
+        elif old:
+            self.reference = None
+            if self.improves(old, sample):
+                self.stable = self.cap
+                self.reason = "采用实测档位"
+                self.misses = 0
+                self.step = 16 if self.direction > 0 else 8
+                self.cooldown = now + 40
+            else:
+                self.cap = self.stable
+                self.reason = "收益不足，回到稳定档"
+                self.direction *= -1
+                self.misses += 1
+                self.step = 8
+                self.cooldown = now + min(360, 55 * 2 ** min(3, self.misses - 1))
+        elif sample["ppm"] >= sample["target"] * 0.98 and sample["lowest"] >= 185:
+            self.reason = "接近目标，保持当前档"
+            self.misses = 0
+        elif now < self.cooldown:
+            self.reason = "保持稳定档，等待复测"
+        else:
+            # If there are idle slots, raising the ceiling cannot reduce response time.
+            busy = sample["busy"]
+            high = min(HIGH, 10 * self.pool.count) if self.pool else HIGH
+            if busy < 0.76 or self.cap >= high:
+                self.direction = -1
+            if self.cap <= LOW:
+                self.direction = 1
+            candidate = min(high, max(LOW, self.cap + self.direction * self.step))
+            if candidate > self.cap and busy < 0.76:
+                self.reason = "在途请求较少，保持当前档"
+            else:
+                self.reference = sample.copy()
+                self.cap = candidate
+                self.reason = "上调试测" if candidate > self.stable else "下调试测"
+        item = dict(
+            sample,
+            next_slots=self.pool.count if self.pool else sample["slots"],
+            ts=int(time.time()),
+            action=self.reason,
+            next=self.cap,
+            stable=self.stable,
+        )
+        self.history = (self.history + [item])[-20:]
+        logger.info(
+            "自适应 · %d 账号 · 上限 %d · %d 成功页/分 · %d 根/分 · P95 %.2f 秒 · %s → %d",
+            sample["slots"],
+            tested,
+            sample["ppm"],
+            sample["rows_min"],
+            sample["p95"],
+            self.reason,
+            self.cap,
+        )
+        self.reset(now)
+
+    def tick(self, now, samples, accounts, active, queue, phase, pending, route_epoch):
+        previous = self.last_check
+        self.last_check = now
+        live = [a for a in accounts if not a.disabled]
+        key = (phase, tuple(a.slot for a in live), route_epoch)
+        recent = [r[1] for r in samples if r[0] > previous]
+        if self.phase_key is not None and (
+            key != self.phase_key or now - previous > 20
+        ):
+            self.cancel(now, "线路或任务变化，重新测量", 35)
+        self.phase_key = key
+        pool = self.pool
+        if pool and pool.total != len(live):
+            pool.total = pool.stable = pool.count = len(live)
+            pool.due = now + 35
+            self.cancel(now, "可用账号变化，重新测量", 35)
+        if queue >= 32:
+            if now >= self.cooldown or self.reference:
+                self.cancel(now, "等待合并，降低并发", 90, reduce=True)
+            else:
+                self.cancel(now, "等待合并", 90)
+        elif 429 in recent or any(a.ad.block > now for a in live):
+            self.cancel(now, "账号退避中，暂停试测", 60)
+        elif any(s == 0 or s >= 500 for s in recent):
+            self.cancel(now, "网络或服务异常，暂停试测", 60)
+        elif not live or pending < max(self.cap + 4, 24):
+            self.cancel(now, "剩余任务较少，暂停试测", 0)
+        elif pool and pool.plan and now > pool.until:
+            self.cancel(now, "账号试测超时，回到稳定档", 120)
+        elif pool and pool.expand_if_full(now, live):
+            self.cancel(now, "当前账号接近满额，恢复全部账号", 45)
+        elif (
+            pool
+            and not pool.plan
+            and not self.reference
+            and now >= self.cooldown
+            and phase in (1, 2)
+            and pool.start(now, live)
+        ):
+            self.reason = pool.label()
+            self.reset(now)
+        elif now >= self.since:
+            if pool:
+                live = live[: pool.count]
+            cap = min(self.cap, 10 * len(live))
+            self.load.append(min(active / cap, 1))
+            elapsed = now - self.since
+            if elapsed >= (MEASURE if pool and pool.plan else SAMPLE):
+                selected = {a.slot for a in live}
+                good = [
+                    r
+                    for r in samples
+                    if r[0] > self.since
+                    and r[1] == 200
+                    and (len(r) < 5 or r[4] is None or r[4] in selected)
+                ]
+                if len(good) < 30 or elapsed > 60:
+                    self.cancel(now, "样本不足，重新测量", 30)
+                else:
+                    lat = sorted(r[2] for r in good)
+                    self.decide(
+                        now,
+                        {
+                            "cap": cap,
+                            "seconds": round(elapsed, 2),
+                            "pages": len(good),
+                            "ppm": round(len(good) * 60 / elapsed),
+                            "rows_min": round(sum(r[3] for r in good) * 60 / elapsed),
+                            "p95": round(lat[ceil(len(lat) * 0.95) - 1], 3),
+                            "busy": round(sum(self.load) / len(self.load), 3),
+                            "lowest": min(len(a.times) for a in live),
+                            "slots": len(live),
+                            "target": sum(
+                                min(190, int(a.ad.limit * 0.96)) for a in live
+                            ),
+                        },
+                    )
+        self.save(now)
+
+
+class Throttled(Exception):
+    """A provider rejected a request. Pass the Retry-After delay in seconds."""
+
+    def __init__(self, retry_after: float = 60):
+        if not math.isfinite(retry_after) or retry_after < 0:
+            raise ValueError("Expected a nonnegative, finite delay")
+        self.retry_after = retry_after
+        super().__init__(f"Retry in {retry_after} seconds")
+
+
+@dataclass
+class _Budget:
+    limit: int
+    block: float = 0.0
+    next_time: float = 0.0
+
+    @property
+    def rate(self):
+        return max(1, int(self.limit * 0.96))
+
+
+@dataclass
+class _Group:
+    slot: int
+    ad: _Budget
+    times: deque = field(default_factory=deque)
+    pending: int = 0
+    disabled: bool = False
+
+    def trim(self, now):
+        while self.times and self.times[0] <= now - 60:
+            self.times.popleft()
+
+    def due(self, now, share):
+        self.trim(now)
+        if self.pending >= share:
+            return math.inf
+        window = (
+            self.times[-self.ad.rate] + 60 if len(self.times) >= self.ad.rate else 0
+        )
+        return max(window, self.ad.block, self.ad.next_time)
+
+    def reserve(self, now):
+        self.pending += 1
+        self.times.append(now)
+        self.ad.next_time = now + 60 / self.ad.rate
+
+
+T = TypeVar("T")
+
+
+class Scheduler:
+    """One synchronous dispatcher, independent rolling windows, bounded I/O workers.
+
+    Use a single instance per set of budgets. Pass a dedicated SQLite path to
+    retain confirmed tuning decisions. Quota windows are local to this instance.
+    """
+
+    def __init__(self, limits: Sequence[int], *, database=":memory:", retries=2):
+        if not 1 <= len(limits) <= 8 or any(
+            type(v) is not int or v < 1 for v in limits
+        ):
+            raise ValueError("Supply 1–8 positive integer requests/minute limits")
+        if type(retries) is not int or retries < 0:
+            raise ValueError("retries must be a nonnegative integer")
+        self.groups = [_Group(i, _Budget(v)) for i, v in enumerate(limits)]
+        self.retries = retries
+        self.db = sqlite3.connect(database)
+        self.db.execute(
+            "create table if not exists settings(key text primary key,value text)"
+        )
+        self.running = False
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+    def close(self):
+        self.db.close()
+
+    @property
+    def status(self):
+        """Last controller snapshot. No input jobs or credentials are stored."""
+        return get(self.db, "adaptive", {})
+
+    def run(self, jobs: Sequence[T], fetch: Callable[[T, int], int]) -> int:
+        """Run independent jobs. fetch(job, zero_based_group) saves one page
+        and returns its nonnegative row count. Only Throttled is retried.
+        """
+        if self.running:
+            raise RuntimeError("A scheduler can only run one batch at a time")
+        self.running = True
+        try:
+            return self._dispatch(jobs, fetch)
+        finally:
+            self.running = False
+            for group in self.groups:
+                group.pending = 0
+
+    def _dispatch(self, jobs, fetch):
+        samples = deque()
+        active = {}
+        retry = deque()
+        total = cursor = 0
+        pulse = time.monotonic()
+        control = AutoTune(self.db, pulse, len(self.groups))
+        with ThreadPoolExecutor(max_workers=10 * len(self.groups)) as pool:
+            while cursor < len(jobs) or active or retry:
+                for f in list(active):
+                    if not f.done():
+                        continue
+                    idx, g, started, attempt = active.pop(f)
+                    g.pending -= 1
+                    now = time.monotonic()
+                    try:
+                        rows = f.result()
+                    except Throttled as exc:
+                        g.ad.block = max(
+                            g.ad.block, now + max(exc.retry_after, 2 ** min(attempt, 6))
+                        )
+                        samples.append((now, 429, now - started, 0, g.slot))
+                        if attempt >= self.retries:
+                            raise
+                        retry.append((idx, attempt + 1, g.ad.block))
+                    else:
+                        if type(rows) is not int or rows < 0:
+                            raise ValueError("fetch must return a nonnegative integer")
+                        samples.append((now, 200, now - started, rows, g.slot))
+                        total += rows
+                now = time.monotonic()
+                if now >= pulse:
+                    for g in self.groups:
+                        g.trim(now)
+                    while samples and samples[0][0] <= now - 60:
+                        samples.popleft()
+                    with self.db:
+                        control.tick(
+                            now,
+                            samples,
+                            self.groups,
+                            len(active),
+                            0,
+                            1,
+                            len(jobs) - cursor + len(active) + len(retry),
+                            0,
+                        )
+                    pulse = now + 5
+                if cursor == len(jobs) and not active and not retry:
+                    break
+                enabled = self.groups[: control.pool.count]
+                width = min(control.cap, 10 * len(enabled))
+                share = min(10, ceil(width / len(enabled)) + 2)
+                due, g = min(
+                    ((g.due(now, share), g) for g in enabled), key=lambda pair: pair[0]
+                )
+                if len(active) >= width:
+                    due = math.inf
+                ready = next((item for item in retry if item[2] <= now), None)
+                if ready is None and cursor == len(jobs):
+                    due = max(due, min((item[2] for item in retry), default=math.inf))
+                if due <= now:
+                    if ready is not None:
+                        retry.remove(ready)
+                        idx, attempt, _ = ready
+                    else:
+                        idx, attempt = cursor, 0
+                        cursor += 1
+                    g.reserve(now)
+                    future = pool.submit(fetch, jobs[idx], g.slot)
+                    active[future] = (idx, g, now, attempt)
+                    continue
+                timeout = max(0.001, min(due, pulse) - now)
+                if active:
+                    wait(active, timeout=timeout, return_when=FIRST_COMPLETED)
+                else:
+                    time.sleep(timeout)
+        return total
