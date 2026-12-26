@@ -16,6 +16,25 @@ python3 replay.py
 
 The replay reads two frozen sets of aggregate measurements. It selects six pools at 32 concurrent requests and keeps eight at 56. No network calls, credentials or market data are needed after checkout.
 
+## Offline API benchmark
+
+**800 simulated runs · 10 policies · 8 scenarios · 10 paired seeds.** Each policy downloads the same 12,000 pages per seed with the same quota, retry and dispatch rules. Lower batch time is better. Outlined cells mark the lowest median completion time in each scenario.
+
+![Simulated change in batch time versus fixed 32, by policy and scenario](simulation/results/comparison.png)
+
+Full tuning beat fixed 32 in five scenarios and took longer than concurrency-only tuning in seven. On the slow API, full tuning cut time by 38.5% versus fixed 32 but took 16.8% longer than tuning concurrency alone. In the shared congestion model, the simplified Vegas rule was fastest. **No scenario had full tuning in first place.**
+
+The benchmark runs the original FluxOptima controller and the `adaptive-concurrency==0.1.1` controller with one page per request. AIMD and Vegas are simplified rules. All policies share a virtual transport. This comparison measures scheduling decisions under explicit assumptions, excluding real network and runtime overhead.
+
+[Methods and paired intervals (中文)](simulation/README.md) · [Raw trials](simulation/results/trials.csv) · [Summary](simulation/results/summary.csv)
+
+```sh
+# From the repository root in a fresh Python 3.12 virtual environment
+python -m pip install -r simulation/requirements.txt
+python -m simulation.run --workers 4
+python -m simulation.report
+```
+
 ## Run your own jobs
 
 ```python

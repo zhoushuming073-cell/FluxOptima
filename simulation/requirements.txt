@@ -1,0 +1,2 @@
+adaptive-concurrency==0.1.1
+matplotlib==3.10.8
