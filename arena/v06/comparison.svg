@@ -1,0 +1,222 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 877" width="900" height="877">
+<title>Time saved by PoolFeedback versus adaptive-concurrency in 63 simulated scenarios and sizes</title>
+<rect width="900" height="877" rx="16" fill="#101d30"/>
+<g font-family="system-ui,sans-serif" fill="#f3f7fb" font-size="16">
+<text x="30" y="44" font-size="26" font-weight="700">PoolFeedback vs adaptive-concurrency</text>
+<text x="30" y="75" fill="#abc2dc">Mean time saved across six seeds  /  positive is faster  /  virtual time only</text>
+<text x="30" y="120" font-weight="600">Workload</text>
+<text x="330" y="120" text-anchor="middle">200 jobs</text>
+<text x="480" y="120" text-anchor="middle">2,000 jobs</text>
+<text x="630" y="120" text-anchor="middle">10,000 jobs</text>
+<text x="780" y="120" text-anchor="middle">All sizes</text>
+<text x="30" y="156" font-size="13" fill="#9aafc9">WIRE</text>
+<text x="95" y="156" >cold</text>
+<rect x="260" y="135" width="140" height="30" rx="4" fill="#108172" opacity="0.371"/>
+<text x="330" y="156" text-anchor="middle">+3.66%</text>
+<rect x="410" y="135" width="140" height="30" rx="4" fill="#108172" opacity="0.561"/>
+<text x="480" y="156" text-anchor="middle">+7.74%</text>
+<rect x="560" y="135" width="140" height="30" rx="4" fill="#108172" opacity="0.444"/>
+<text x="630" y="156" text-anchor="middle">+5.24%</text>
+<rect x="710" y="135" width="140" height="30" rx="4" fill="#108172" opacity="0.459"/>
+<text x="780" y="156" text-anchor="middle">+5.54%</text>
+<text x="30" y="190" font-size="13" fill="#9aafc9">WIRE</text>
+<text x="95" y="190" >warm</text>
+<rect x="260" y="169" width="140" height="30" rx="4" fill="#108172" opacity="0.381"/>
+<text x="330" y="190" text-anchor="middle">+3.88%</text>
+<rect x="410" y="169" width="140" height="30" rx="4" fill="#108172" opacity="0.667"/>
+<text x="480" y="190" text-anchor="middle">+10.00%</text>
+<rect x="560" y="169" width="140" height="30" rx="4" fill="#108172" opacity="0.823"/>
+<text x="630" y="190" text-anchor="middle">+13.35%</text>
+<rect x="710" y="169" width="140" height="30" rx="4" fill="#108172" opacity="0.624"/>
+<text x="780" y="190" text-anchor="middle">+9.08%</text>
+<text x="30" y="224" font-size="13" fill="#9aafc9">WIRE</text>
+<text x="95" y="224" >drift</text>
+<rect x="260" y="203" width="140" height="30" rx="4" fill="#108172" opacity="0.289"/>
+<text x="330" y="224" text-anchor="middle">+1.91%</text>
+<rect x="410" y="203" width="140" height="30" rx="4" fill="#108172" opacity="0.325"/>
+<text x="480" y="224" text-anchor="middle">+2.68%</text>
+<rect x="560" y="203" width="140" height="30" rx="4" fill="#108172" opacity="0.454"/>
+<text x="630" y="224" text-anchor="middle">+5.45%</text>
+<rect x="710" y="203" width="140" height="30" rx="4" fill="#108172" opacity="0.356"/>
+<text x="780" y="224" text-anchor="middle">+3.35%</text>
+<text x="30" y="258" font-size="13" fill="#9aafc9">WIRE</text>
+<text x="95" y="258" >noise</text>
+<rect x="260" y="237" width="140" height="30" rx="4" fill="#108172" opacity="0.302"/>
+<text x="330" y="258" text-anchor="middle">+2.19%</text>
+<rect x="410" y="237" width="140" height="30" rx="4" fill="#108172" opacity="0.489"/>
+<text x="480" y="258" text-anchor="middle">+6.20%</text>
+<rect x="560" y="237" width="140" height="30" rx="4" fill="#108172" opacity="0.405"/>
+<text x="630" y="258" text-anchor="middle">+4.38%</text>
+<rect x="710" y="237" width="140" height="30" rx="4" fill="#108172" opacity="0.399"/>
+<text x="780" y="258" text-anchor="middle">+4.26%</text>
+<text x="30" y="292" font-size="13" fill="#9aafc9">WIRE</text>
+<text x="95" y="292" >slow</text>
+<rect x="260" y="271" width="140" height="30" rx="4" fill="#108172" opacity="0.496"/>
+<text x="330" y="292" text-anchor="middle">+6.34%</text>
+<rect x="410" y="271" width="140" height="30" rx="4" fill="#108172" opacity="0.900"/>
+<text x="480" y="292" text-anchor="middle">+38.58%</text>
+<rect x="560" y="271" width="140" height="30" rx="4" fill="#108172" opacity="0.900"/>
+<text x="630" y="292" text-anchor="middle">+50.92%</text>
+<rect x="710" y="271" width="140" height="30" rx="4" fill="#108172" opacity="0.900"/>
+<text x="780" y="292" text-anchor="middle">+31.95%</text>
+<text x="30" y="326" font-size="13" fill="#9aafc9">WIRE</text>
+<text x="95" y="326" >congestion</text>
+<rect x="260" y="305" width="140" height="30" rx="4" fill="#a44924" opacity="0.417"/>
+<text x="330" y="326" text-anchor="middle">-4.66%</text>
+<rect x="410" y="305" width="140" height="30" rx="4" fill="#a44924" opacity="0.401"/>
+<text x="480" y="326" text-anchor="middle">-4.31%</text>
+<rect x="560" y="305" width="140" height="30" rx="4" fill="#108172" opacity="0.242"/>
+<text x="630" y="326" text-anchor="middle">+0.90%</text>
+<rect x="710" y="305" width="140" height="30" rx="4" fill="#a44924" opacity="0.326"/>
+<text x="780" y="326" text-anchor="middle">-2.69%</text>
+<text x="30" y="360" font-size="13" fill="#9aafc9">WIRE</text>
+<text x="95" y="360" >writer</text>
+<rect x="260" y="339" width="140" height="30" rx="4" fill="#108172" opacity="0.354"/>
+<text x="330" y="360" text-anchor="middle">+3.30%</text>
+<rect x="410" y="339" width="140" height="30" rx="4" fill="#108172" opacity="0.900"/>
+<text x="480" y="360" text-anchor="middle">+19.07%</text>
+<rect x="560" y="339" width="140" height="30" rx="4" fill="#108172" opacity="0.900"/>
+<text x="630" y="360" text-anchor="middle">+20.21%</text>
+<rect x="710" y="339" width="140" height="30" rx="4" fill="#108172" opacity="0.862"/>
+<text x="780" y="360" text-anchor="middle">+14.19%</text>
+<text x="30" y="394" font-size="13" fill="#9aafc9">WIRE</text>
+<text x="95" y="394" >fault</text>
+<rect x="260" y="373" width="140" height="30" rx="4" fill="#108172" opacity="0.261"/>
+<text x="330" y="394" text-anchor="middle">+1.32%</text>
+<rect x="410" y="373" width="140" height="30" rx="4" fill="#a44924" opacity="0.306"/>
+<text x="480" y="394" text-anchor="middle">-2.28%</text>
+<rect x="560" y="373" width="140" height="30" rx="4" fill="#a44924" opacity="0.325"/>
+<text x="630" y="394" text-anchor="middle">-2.68%</text>
+<rect x="710" y="373" width="140" height="30" rx="4" fill="#a44924" opacity="0.257"/>
+<text x="780" y="394" text-anchor="middle">-1.21%</text>
+<text x="30" y="428" font-size="13" fill="#9aafc9">WIRE</text>
+<text x="95" y="428" >sip</text>
+<rect x="260" y="407" width="140" height="30" rx="4" fill="#a44924" opacity="0.203"/>
+<text x="330" y="428" text-anchor="middle">-0.06%</text>
+<rect x="410" y="407" width="140" height="30" rx="4" fill="#108172" opacity="0.200"/>
+<text x="480" y="428" text-anchor="middle">≈0%</text>
+<rect x="560" y="407" width="140" height="30" rx="4" fill="#a44924" opacity="0.200"/>
+<text x="630" y="428" text-anchor="middle">-0.01%</text>
+<rect x="710" y="407" width="140" height="30" rx="4" fill="#a44924" opacity="0.201"/>
+<text x="780" y="428" text-anchor="middle">-0.02%</text>
+<text x="30" y="462" font-size="13" fill="#9aafc9">WIRE</text>
+<text x="95" y="462" >queue</text>
+<rect x="260" y="441" width="140" height="30" rx="4" fill="#108172" opacity="0.225"/>
+<text x="330" y="462" text-anchor="middle">+0.53%</text>
+<rect x="410" y="441" width="140" height="30" rx="4" fill="#108172" opacity="0.206"/>
+<text x="480" y="462" text-anchor="middle">+0.12%</text>
+<rect x="560" y="441" width="140" height="30" rx="4" fill="#a44924" opacity="0.236"/>
+<text x="630" y="462" text-anchor="middle">-0.77%</text>
+<rect x="710" y="441" width="140" height="30" rx="4" fill="#a44924" opacity="0.202"/>
+<text x="780" y="462" text-anchor="middle">-0.04%</text>
+<text x="30" y="496" font-size="13" fill="#9aafc9">WIRE</text>
+<text x="95" y="496" >slowdown</text>
+<rect x="260" y="475" width="140" height="30" rx="4" fill="#a44924" opacity="0.352"/>
+<text x="330" y="496" text-anchor="middle">-3.25%</text>
+<rect x="410" y="475" width="140" height="30" rx="4" fill="#108172" opacity="0.900"/>
+<text x="480" y="496" text-anchor="middle">+19.22%</text>
+<rect x="560" y="475" width="140" height="30" rx="4" fill="#108172" opacity="0.900"/>
+<text x="630" y="496" text-anchor="middle">+24.83%</text>
+<rect x="710" y="475" width="140" height="30" rx="4" fill="#108172" opacity="0.835"/>
+<text x="780" y="496" text-anchor="middle">+13.60%</text>
+<text x="30" y="530" font-size="13" fill="#9aafc9">WIRE</text>
+<text x="95" y="530" >recovery</text>
+<rect x="260" y="509" width="140" height="30" rx="4" fill="#a44924" opacity="0.244"/>
+<text x="330" y="530" text-anchor="middle">-0.94%</text>
+<rect x="410" y="509" width="140" height="30" rx="4" fill="#108172" opacity="0.226"/>
+<text x="480" y="530" text-anchor="middle">+0.56%</text>
+<rect x="560" y="509" width="140" height="30" rx="4" fill="#108172" opacity="0.342"/>
+<text x="630" y="530" text-anchor="middle">+3.04%</text>
+<rect x="710" y="509" width="140" height="30" rx="4" fill="#108172" opacity="0.242"/>
+<text x="780" y="530" text-anchor="middle">+0.89%</text>
+<text x="30" y="574" font-size="13" fill="#9aafc9">FIFO</text>
+<text x="95" y="574" >base</text>
+<rect x="260" y="553" width="140" height="30" rx="4" fill="#a44924" opacity="0.235"/>
+<text x="330" y="574" text-anchor="middle">-0.75%</text>
+<rect x="410" y="553" width="140" height="30" rx="4" fill="#108172" opacity="0.210"/>
+<text x="480" y="574" text-anchor="middle">+0.22%</text>
+<rect x="560" y="553" width="140" height="30" rx="4" fill="#108172" opacity="0.209"/>
+<text x="630" y="574" text-anchor="middle">+0.19%</text>
+<rect x="710" y="553" width="140" height="30" rx="4" fill="#a44924" opacity="0.205"/>
+<text x="780" y="574" text-anchor="middle">-0.11%</text>
+<text x="30" y="608" font-size="13" fill="#9aafc9">FIFO</text>
+<text x="95" y="608" >warm</text>
+<rect x="260" y="587" width="140" height="30" rx="4" fill="#a44924" opacity="0.233"/>
+<text x="330" y="608" text-anchor="middle">-0.71%</text>
+<rect x="410" y="587" width="140" height="30" rx="4" fill="#108172" opacity="0.228"/>
+<text x="480" y="608" text-anchor="middle">+0.61%</text>
+<rect x="560" y="587" width="140" height="30" rx="4" fill="#108172" opacity="0.222"/>
+<text x="630" y="608" text-anchor="middle">+0.47%</text>
+<rect x="710" y="587" width="140" height="30" rx="4" fill="#108172" opacity="0.206"/>
+<text x="780" y="608" text-anchor="middle">+0.13%</text>
+<text x="30" y="642" font-size="13" fill="#9aafc9">FIFO</text>
+<text x="95" y="642" >tail</text>
+<rect x="260" y="621" width="140" height="30" rx="4" fill="#a44924" opacity="0.358"/>
+<text x="330" y="642" text-anchor="middle">-3.39%</text>
+<rect x="410" y="621" width="140" height="30" rx="4" fill="#108172" opacity="0.251"/>
+<text x="480" y="642" text-anchor="middle">+1.10%</text>
+<rect x="560" y="621" width="140" height="30" rx="4" fill="#108172" opacity="0.401"/>
+<text x="630" y="642" text-anchor="middle">+4.32%</text>
+<rect x="710" y="621" width="140" height="30" rx="4" fill="#108172" opacity="0.232"/>
+<text x="780" y="642" text-anchor="middle">+0.68%</text>
+<text x="30" y="676" font-size="13" fill="#9aafc9">FIFO</text>
+<text x="95" y="676" >mixed</text>
+<rect x="260" y="655" width="140" height="30" rx="4" fill="#108172" opacity="0.763"/>
+<text x="330" y="676" text-anchor="middle">+12.07%</text>
+<rect x="410" y="655" width="140" height="30" rx="4" fill="#108172" opacity="0.900"/>
+<text x="480" y="676" text-anchor="middle">+18.92%</text>
+<rect x="560" y="655" width="140" height="30" rx="4" fill="#108172" opacity="0.900"/>
+<text x="630" y="676" text-anchor="middle">+19.53%</text>
+<rect x="710" y="655" width="140" height="30" rx="4" fill="#108172" opacity="0.900"/>
+<text x="780" y="676" text-anchor="middle">+16.84%</text>
+<text x="30" y="710" font-size="13" fill="#9aafc9">FIFO</text>
+<text x="95" y="710" >server</text>
+<rect x="260" y="689" width="140" height="30" rx="4" fill="#108172" opacity="0.201"/>
+<text x="330" y="710" text-anchor="middle">+0.03%</text>
+<rect x="410" y="689" width="140" height="30" rx="4" fill="#108172" opacity="0.200"/>
+<text x="480" y="710" text-anchor="middle">≈0%</text>
+<rect x="560" y="689" width="140" height="30" rx="4" fill="#108172" opacity="0.200"/>
+<text x="630" y="710" text-anchor="middle">≈0%</text>
+<rect x="710" y="689" width="140" height="30" rx="4" fill="#108172" opacity="0.201"/>
+<text x="780" y="710" text-anchor="middle">+0.01%</text>
+<text x="30" y="744" font-size="13" fill="#9aafc9">FIFO</text>
+<text x="95" y="744" >cpu</text>
+<rect x="260" y="723" width="140" height="30" rx="4" fill="#627488" opacity="0.200"/>
+<text x="330" y="744" text-anchor="middle">≈0%</text>
+<rect x="410" y="723" width="140" height="30" rx="4" fill="#108172" opacity="0.202"/>
+<text x="480" y="744" text-anchor="middle">+0.04%</text>
+<rect x="560" y="723" width="140" height="30" rx="4" fill="#a44924" opacity="0.200"/>
+<text x="630" y="744" text-anchor="middle">≈0%</text>
+<rect x="710" y="723" width="140" height="30" rx="4" fill="#108172" opacity="0.201"/>
+<text x="780" y="744" text-anchor="middle">+0.01%</text>
+<text x="30" y="778" font-size="13" fill="#9aafc9">FIFO</text>
+<text x="95" y="778" >disk</text>
+<rect x="260" y="757" width="140" height="30" rx="4" fill="#627488" opacity="0.200"/>
+<text x="330" y="778" text-anchor="middle">≈0%</text>
+<rect x="410" y="757" width="140" height="30" rx="4" fill="#627488" opacity="0.200"/>
+<text x="480" y="778" text-anchor="middle">≈0%</text>
+<rect x="560" y="757" width="140" height="30" rx="4" fill="#108172" opacity="0.213"/>
+<text x="630" y="778" text-anchor="middle">+0.28%</text>
+<rect x="710" y="757" width="140" height="30" rx="4" fill="#108172" opacity="0.204"/>
+<text x="780" y="778" text-anchor="middle">+0.09%</text>
+<text x="30" y="812" font-size="13" fill="#9aafc9">FIFO</text>
+<text x="95" y="812" >dense</text>
+<rect x="260" y="791" width="140" height="30" rx="4" fill="#108172" opacity="0.211"/>
+<text x="330" y="812" text-anchor="middle">+0.24%</text>
+<rect x="410" y="791" width="140" height="30" rx="4" fill="#108172" opacity="0.203"/>
+<text x="480" y="812" text-anchor="middle">+0.07%</text>
+<rect x="560" y="791" width="140" height="30" rx="4" fill="#108172" opacity="0.216"/>
+<text x="630" y="812" text-anchor="middle">+0.34%</text>
+<rect x="710" y="791" width="140" height="30" rx="4" fill="#108172" opacity="0.210"/>
+<text x="780" y="812" text-anchor="middle">+0.22%</text>
+<text x="30" y="846" font-size="13" fill="#9aafc9">FIFO</text>
+<text x="95" y="846" >jump</text>
+<rect x="260" y="825" width="140" height="30" rx="4" fill="#a44924" opacity="0.325"/>
+<text x="330" y="846" text-anchor="middle">-2.69%</text>
+<rect x="410" y="825" width="140" height="30" rx="4" fill="#108172" opacity="0.900"/>
+<text x="480" y="846" text-anchor="middle">+34.77%</text>
+<rect x="560" y="825" width="140" height="30" rx="4" fill="#108172" opacity="0.900"/>
+<text x="630" y="846" text-anchor="middle">+44.83%</text>
+<rect x="710" y="825" width="140" height="30" rx="4" fill="#108172" opacity="0.900"/>
+<text x="780" y="846" text-anchor="middle">+25.64%</text>
+</g></svg>

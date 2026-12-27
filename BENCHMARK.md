@@ -2,64 +2,94 @@
   <img src="docs/assets/fluxoptima.svg" width="100%" alt="FluxOptima 自适应 API 下载调度器">
 </p>
 
-[English](README.md) · [快速接入](#快速接入) · [真实下载跑分](#真实下载跑分) · [策略说明](docs/feedback-v05.md) · [MIT](LICENSE)
+[English](README.md) · [快速接入](#快速接入) · [真实下载跑分](#真实下载跑分) · [模拟横评](#模拟横评) · [实验方法](arena/v06/README.md) · [MIT](LICENSE)
 
-# FluxOptima v0.5.0
+# FluxOptima v0.6.0
 
 FluxOptima 为批量 API 下载分配并发。你提供任务列表、单次请求函数和每个配额池的每分钟预算，调度器决定何时发出请求、使用哪个池，以及同时保留多少个在途任务。
 
-**Python 3.10 及以上 · 核心库仅用标准库 · [v0.5.0 发布页](https://github.com/zhoushuming073-cell/FluxOptima/releases/tag/v0.5.0)**
+**Python 3.10 及以上 · 核心库仅用标准库 · [v0.6.0 发布页](https://github.com/zhoushuming073-cell/FluxOptima/releases/tag/v0.6.0)**
+
+**v0.6.0 新增可选的 PoolFeedback。** 它在 14 种配置的模拟横评中综合排名第一，相对 adaptive-concurrency 平均节时 5.70%。真实 Alpaca 直连零重试的四对实验双方各赢两次，合计用时仅差 0.039 秒。现有证据不足以证明线上领先。
 
 ## 快速接入
 
 用 Git 和 pip 安装指定版本，也可以直接复制 [fluxoptima.py](fluxoptima.py)。
 
 ```sh
-python3 -m pip install "git+https://github.com/zhoushuming073-cell/FluxOptima.git@v0.5.0"
+python3 -m pip install "git+https://github.com/zhoushuming073-cell/FluxOptima.git@v0.6.0"
 ```
 
 下面的示例在本地模拟 16 页数据，不需要密钥，也不会联网。
 
 ```python
-from fluxoptima import Feedback, Scheduler
+from fluxoptima import PoolFeedback, Scheduler
 
 def fetch(page, pool):
     # 实际使用时，用 client[pool] 请求一页数据并幂等写入。
     rows = range(page * 50, (page + 1) * 50)
     return len(rows)
 
-with Scheduler(limits=[200, 200], feedback=Feedback()) as scheduler:
+with Scheduler(limits=[200, 200], feedback=PoolFeedback()) as scheduler:
     print(scheduler.run(range(16), fetch))  # 800
 ```
 
-### v0.5.0 如何调整并发
+### 什么时候值得调并发
 
-**传入 `feedback=Feedback()` 启用延迟反馈。** 当大部分请求仍然很快，只有少数慢请求占住线程时，调度器可以临时增加并发。若延迟普遍上升，它会收紧并发。批次快结束时，调度器优先把剩余任务交给响应快、排队少的池。整个过程不会为了抢先完成而重复派发同一任务。
+PoolFeedback 从每池 4 个共享并发名额起步。它在积累两轮成功样本后，以各池请求速率和扣除建连时间后的服务时间估算需求。它给所有池合计预留一份余量。如果剩余任务不足以验证下一次调整，就保持当前上限。若增加并发只让请求变慢，控制器会回退，等服务时间明显变化后再试。收尾时优先选择能更早完成任务的池。
 
-| 选项 | `Feedback()` 默认值 | 作用 |
-|---|---|---|
-| `fast` | `True` | 在两次常规调优之间，根据在途时长调整并发 |
-| `finish` | `True` | 收尾时优先选择预计能更快完成的池 |
-| `pools` | `False` | 实验选项，给响应较慢但很少出错的池增加并发 |
+- 省略 `feedback` 保留原默认策略。[Feedback](docs/feedback-v05.md) 仍可用，`Feedback(cost_aware=True)` 考虑建连成本。`BudgetFeedback(economize=True)` 可在同一调度器上通过相同的非敏感 `environment` 标签短期复用经验。PoolFeedback 每批重新估计。
+- 每个独立配额填一项，共享额度应合并，并遵守服务商总上限。复用同一个调度器。滚动窗口和冷却保存在实例内，多个进程之间不共享。
+- 回调按从零开始的池号发出一次有限时请求，校验并幂等保存后返回非负行数，或返回 `PageResult(rows, connect_seconds)`。复用连接时建连时间填零。分页、超时、断点由调用方处理。
+- 遇到限流抛出 `Throttled(retry_after=seconds)` 让该池冷却。临时传输故障可用 `Retryable(retry_after=seconds)` 延后该任务。每次尝试计入配额，默认最多重试两次。可通过 `scheduler.status` 查看状态。
 
-省略 `feedback` 时保留此前的默认策略。`classic=True` 不能和延迟反馈同时启用。[参数与诊断说明](docs/feedback-v05.md)
+## 模拟横评
 
-### 接入真实 API
+每种配置完成同样的 378 个批次，共 5,292 场。两套模拟器等权，覆盖 21 个场景、3 种任务量和 6 个新随机种子。各配置均使用 8 个独立虚拟池，每池每分钟最多派发 192 次，最多同时在途 10 个。每种配置都经历了 348 次预设的限流重试。
 
-- **配额管理**　支持 1 至 8 个独立授权的配额池。共享额度的凭据归入同一个池，同时遵守服务商的总限额。连续批次应复用同一个实例。滚动窗口和冷却状态仅在该实例内有效。
-- **分页与写入**　池编号从 0 开始。回调需要保证线程安全，每次只发一个有超时限制的请求，幂等保存这一页，再返回非负整数行数。分页、数据校验和断点由接入程序管理。
-- **错误处理**　遇到限流时抛出 `fluxoptima.Throttled(retry_after=秒数)`。受影响的池会冷却，到期后任务可由任一符合条件的池重试。每次尝试计入配额，默认最多重试两次。其他异常在工作线程结束后向外抛出。
-- **运行状态**　用 `scheduler.status` 读取最近一次调度决策。可指定独立的 `database="tuning.sqlite3"` 保存快照，任务进度需要单独记录。
+时间指数以固定并发 32 为 100，越低越好。右侧三列均从 PoolFeedback 的角度与当行对比，正数代表 Pool 节时或吞吐提高。方括号为按种子配对重采样的描述性 95% 区间。P95 是成功请求的批内 P95 再取加权平均。
+
+| 排名 | 配置 | 时间指数 ↓ | 平均在途 | P95 秒 | Pool 节时及区间 | Pool 吞吐变化 | 胜/平/负 |
+|---:|---|---:|---:|---:|---:|---:|---:|
+| 1 | FluxOptima PoolFeedback | 93.75 | 31.93 | 3.47 | — | — | — |
+| 2 | FluxOptima Feedback | 94.46 | 31.92 | 3.48 | +0.56% [0.05, 1.11] | +0.96% | 170/67/141 |
+| 3 | FluxOptima Budget (economize) | 95.17 | 30.32 | 3.38 | +1.09% [0.68, 1.71] | +1.98% | 158/80/140 |
+| 4 | FluxOptima default | 95.39 | 31.38 | 3.46 | +1.39% [1.00, 1.89] | +2.12% | 172/67/139 |
+| 5 | FluxOptima Feedback (cost) | 97.19 | 30.91 | 3.47 | +3.15% [2.65, 3.77] | +4.14% | 211/68/99 |
+| 6 | Fixed 32 | 100.00 | 27.09 | 3.26 | +5.48% [5.21, 5.72] | +7.80% | 235/78/65 |
+| 7 | adaptive-concurrency | 100.48 | 27.31 | 3.29 | +5.70% [5.22, 6.22] | +8.65% | 220/63/95 |
+| 8 | Vegas-style | 101.15 | 27.65 | 3.29 | +6.03% [5.56, 6.52] | +9.91% | 174/70/134 |
+| 9 | Netflix Gradient2 | 109.36 | 37.29 | 5.83 | +11.34% [10.96, 11.68] | +22.14% | 230/30/118 |
+| 10 | Scrapy AutoThrottle | 113.12 | 46.64 | 7.94 | +11.70% [11.37, 12.04] | +33.43% | 203/42/133 |
+| 11 | Netflix AIMD | 113.18 | 39.76 | 7.61 | +12.23% [11.84, 12.62] | +31.92% | 229/15/134 |
+| 12 | Fixed 64 | 113.38 | 47.83 | 5.85 | +11.76% [11.41, 12.11] | +33.86% | 193/42/143 |
+| 13 | AdaptivePID | 114.59 | 40.24 | 7.66 | +12.58% [12.22, 12.95] | +36.31% | 249/6/123 |
+| 14 | Botocore adaptive | 128.60 | 55.65 | 8.77 | +16.66% [16.28, 17.03] | +71.15% | 184/43/151 |
+
+**结果随任务量变化。** Pool 在 200 项时排第 4，2,000 和 10,000 项时均排第 1。对 adaptive-concurrency 分别节时 0.86%、7.16%、9.09%。代价是平均在途增加 16.91%，P95 从 3.29 秒升到 3.47 秒。单看 Wire，Budget 排第一，Pool 排第二。单看 FIFO，Botocore 排第一，Pool 排第六。200 项拥塞场景 Pool 六次全输，平均慢 4.66%。SIP 模拟中也慢了 0.023%。
+
+[实验方法及复现](arena/v06/README.md) · [分组排名](arena/v06/summary.csv) · [全部场景](arena/v06/scenarios.csv) · [逐场记录](arena/v06/trials.csv.gz)
 
 ## 真实下载跑分
 
-在 4 轮 Alpaca SIP 一分钟线真实下载中，**FluxOptima v0.5.0 开启延迟反馈后在八种方案中排名第二，吞吐量为 290.25 万根/分**。相对 Netflix Gradient2 的吞吐量变化为 **+4.04%**，逐轮胜出 2/4。相对固定 32 并发的变化为 **+5.38%**。
+已实测的 dev4 与 v0.6.0 调度模块逐字节一致。下表列出对 adaptive-concurrency 0.1.1 的全部 Alpaca SIP 一分钟线配对，计入重试、解析、压缩及写盘。每对的行数与文件摘要一致。
 
-每个方案独立下载 808 个区间，共 3,026,050 根 K 线。每轮都覆盖 2025 年底纳斯达克 100 的 101 个证券代码，每个代码分别从 2016–2020 年和 2021–2025 年各抽一个区间。
+| 轮 | 每方任务 | 先运行 | Pool 秒 | adaptive 秒 | Pool 节时 | 重试 Pool / 对手 |
+|---:|---:|---|---:|---:|---:|---:|
+| 1 | 200 | Pool | 10.053 | 8.888 | -13.12% | 0 / 0 |
+| 2 | 200 | adaptive | 8.722 | 9.212 | +5.32% | 0 / 0 |
+| 3 | 2,000 | adaptive | 83.506 | 85.441 | +2.26% | 0 / 0 |
+| 4 | 2,000 | Pool | 84.910 | 83.690 | -1.46% | 0 / 0 |
+| 5 | 10,000 | Pool | 456.280 | 452.776 | -0.77% | 31 / 19 |
 
-本次第一名是 adaptive-concurrency，达到 311.45 万根/分。FluxOptima 四轮都落后于它，合计吞吐量低 6.81%。v0.5.0 相对 Gradient2 的吞吐量变化，按轮配对重采样得到的 95% 区间为 -1.75% 至 +13.40%。仅有四轮，无法据此断定稳定领先。
+前四对直连且零重试，Pool 合计 187.1913 秒，对手 187.2306 秒，节时 **0.021%**，平均在途多 5.49%。四对都是后运行的一方更快。万项批次双方都切换了线路。保留全部五对后，Pool 用时 643.4710 秒，对手 640.0068 秒，Pool **慢 0.541%**。五对均无 HTTP 429，现有样本无法排除顺序和网络的影响。
 
-![八种方案的每分钟吞吐、各轮耗时和失败请求次数](arena/v05/comparison.svg)
+[全部实测批次与开发版对照](arena/v06/live.csv) · [历史实验与局限](arena/v06/README.md#live-evidence)
+
+在仓库根目录运行 `python3 -m arena.v06.report` 即可离线核对完整矩阵和排名。
+
+<details>
+<summary>v0.5.0 八方案实测存档 · 不参与本次排名</summary>
 
 | 方案 | 万根/分 ↑ | 总耗时（秒）↓ | 各批 P95 中位数（秒）↓ | 失败尝试 |
 |---|---:|---:|---:|---:|
@@ -72,19 +102,6 @@ with Scheduler(limits=[200, 200], feedback=Feedback()) as scheduler:
 | Scrapy AutoThrottle | 165.48 | 109.72 | 10.464 | 17 |
 | Botocore adaptive | 155.39 | 116.84 | 10.968 | 2 |
 
-**线路对结果的影响**　共发出 6,510 次请求，其中 46 次失败后重试成功，HTTP 429 共 0 次。图中星号标记出现过非直连状态的批次。主表保留所有配对成功的轮次。只看八种方案都全程直连且无失败的第 2 和第 4 轮，v0.5.0 相对 Gradient2 的吞吐量变化为 +7.01%，相对固定 32 为 +11.11%。与 Scrapy 对比时，吞吐量变化则从四轮合计的 +75.40% 变为这两轮的 −3.96%。
+[FluxOptima v0.5.0](arena/v05/README.md) · [v0.1–v0.4](arena/v05/README.md#archives)
 
-本次在一台 Mac 上依次运行短批次。每轮用相同任务、网络适配器和写入逻辑，从开始派发计时到 Parquet 分片写完。只有八种方案输出摘要一致的轮次才计入排名。网络波动与运行顺序会影响成绩，短批次的结果也不能直接外推到连续数小时的下载。
-
-[实验设计、同行版本与配对区间](arena/v05/README.md) · [逐轮计时](arena/v05/rounds.csv) · [历史实验](arena/v05/README.md#archives)
-
-## 离线复核
-
-在 **main 分支** 的仓库根目录运行以下命令，使用 Python 3.10 及以上版本即可。两条命令只读取公开汇总数据，不会请求行情或消耗 API 配额。
-
-```sh
-python3 arena/v05/verify.py
-python3 arena/v05/chart.py
-```
-
-本轮使用 v0.5.0 标签对应的调度代码。跑分资料在版本发布后加入主分支。[控制器测试环境和命令](arena/v05/README.md#tests)
+</details>

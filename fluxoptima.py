@@ -395,6 +395,16 @@ class AutoTune:
         self.save(now)
 
 
+class Retryable(Exception):
+    """An idempotent task failed transiently. Never use for provider throttling."""
+
+    def __init__(self, retry_after: float = 0.25):
+        if not math.isfinite(retry_after) or retry_after < 0:
+            raise ValueError("Expected a nonnegative, finite delay")
+        self.retry_after = retry_after
+        super().__init__(f"Retry job in {retry_after} seconds")
+
+
 class Throttled(Exception):
     """A provider rejected a request. Pass the Retry-After delay in seconds."""
 
@@ -776,6 +786,7 @@ class Feedback:
     fast: bool = True
     pools: bool = False
     finish: bool = True
+    cost_aware: bool = False
 
 
 class DualControl(Responsive):
@@ -885,6 +896,559 @@ class DualControl(Responsive):
                     latency=self.tails, overdue=self.overdue, pool_risk=self.risk)
 
 
+@dataclass(frozen=True)
+class PageResult:
+    """Optional adapter telemetry. Use zero for an already-open connection."""
+
+    rows: int
+    connect_seconds: float
+
+
+class CostControl(DualControl):
+    """Cost-aware admission. No additional requests, retries or quota changes."""
+
+    def __init__(self, db, now, count, options):
+        super().__init__(db, now, count, options)
+        self.drain_limit = None
+        self.setup = deque(maxlen=32)
+        self.epoch = 0
+        self.events = deque(maxlen=128)
+        self.before = None
+        self.cost_check = {}
+        self.peak = 0
+        self.cool_until = now
+        self.probe_step = 1
+        self.left = None
+
+    def prepare(self, remaining, active):
+        self.left = remaining
+        self.peak = max(self.peak, active)
+        # Latch before updating either controller, even when a tick is due.
+        if self.drain_limit is None and remaining <= self.width():
+            self.drain_limit = self.width()
+        if self.drain_limit is not None:
+            self.drain_limit = min(self.drain_limit, self.width())
+
+    def width(self):
+        width = super().width()
+        return min(width, self.drain_limit) if self.drain_limit is not None else width
+
+    def record(self, sample, generation, setup):
+        now, code, dt, rows, slot = sample
+        if code == 200 and setup:
+            self.setup.append(setup)
+        # Account cooldowns and connection costs span epochs. Service
+        # statistics only describe jobs dispatched at the current setting.
+        if generation != self.epoch:
+            if code != 200:
+                self.errors[slot] = .85 * self.errors[slot] + .15
+            return
+        super().observe(sample)
+        if code == 200:
+            self.events.append((now, rows, max(0., dt - setup)))
+
+    def _rates(self):
+        if len(self.events) < max(8, self.count * 2):
+            return None
+        span = self.events[-1][0] - self.events[0][0]
+        if span < 1.:
+            return None
+        rows = sum(x[1] for x in self.events) - self.events[0][1]
+        return ((len(self.events) - 1) / span, rows / span,
+                median(x[2] for x in self.events))
+
+    def _set(self, now, cap, reason):
+        if reason == "probe":
+            cap = min(cap, self.cap + self.probe_step)
+            self.before = self._rates()
+        else:
+            self.before = None
+        if reason in ("rollback", "rejected", "release"):
+            self.cool_until = now + max(1., self.slow or 0.)
+        super()._set(now, cap, reason)
+        self.epoch += 1
+        self.events.clear()
+        self.recent.clear()
+        self.fast = self.slow = None
+        self.last_pressure = self.last_isolated = None
+        self.guard = "observe"
+        self.reserve = self.overdue = 0
+        self.tails = (0., 0., 0., 0.)
+
+    def _growth(self, now):
+        if self.drain_limit is not None or now < self.cool_until:
+            return 0
+        backlog = self.left if self.left is not None else self.cap * 10
+        rates = self._rates()
+        if not rates:
+            return 0
+        speed, _, service = rates
+        typical = max(.001, service)
+        setup = median(self.setup) if self.setup else 0.
+        # A conservative upper estimate of how long we can use more slots.
+        available = max(0., (backlog - self.cap) / speed)
+        noise = median(abs(x[2] - service) for x in self.events) / typical
+        step = 8 if available >= 4 * typical else 4
+        if available < 2 * typical or noise > .6:
+            step = 2
+        if noise > .85:
+            step = 1
+        # Preserve the large catch-up step for stable, inexpensive links.
+        if noise < .15 and setup < .10 * typical and available > typical:
+            step = 2 * self.count
+        else:
+            step = min(step, self.count)
+        cold = max(0, min(step, self.cap + step - self.peak))
+        saving = available * step / (self.cap + step)
+        # Only charge setup for capacity beyond this batch's high-water mark.
+        cost = setup * cold / step + noise * typical * step / self.cap
+        self.cost_check = dict(step=step, setup=setup, spare=max(0, self.peak-self.cap),
+                               saving=saving, cost=cost, remaining=backlog)
+        return step if saving > cost else 0
+
+    def _normal_probe(self, now):
+        self.probe_step = self._growth(now)
+        if not self.probe_step:
+            self.deferred["cost"] = self.deferred.get("cost", 0) + 1
+        return bool(self.probe_step) and super()._normal_probe(now)
+
+    def _admit(self, now, window, higher, budget):
+        return (self._growth(now) >= higher - self.cap
+                and super()._admit(now, window, higher, budget))
+
+    def update(self, now, started):
+        super().update(now, started)
+        if self.reserve:
+            self.reserve = min(self.reserve, self._growth(now))
+            if not self.reserve and self.guard == "isolate":
+                self.guard = "observe"
+
+    def _adjust(self, now, groups, recent):
+        if self.reference and self.before and not self.probe:
+            after = self._rates()
+            speed, rows, service = self.before
+            if (after and after[2] > 1.2 * service and after[0] <= 1.03 * speed
+                    and after[1] <= 1.03 * rows):
+                original, latency, _ = self.reference
+                self.reference = None
+                self.anchor, self.hold = latency, now + 30
+                self._set(now, original, "rollback")
+                return
+        super()._adjust(now, groups, recent)
+
+    def _extra_status(self):
+        return dict(super()._extra_status(), generation=self.epoch, draining=self.drain_limit is not None,
+                    cost_check=self.cost_check)
+
+
+@dataclass(frozen=True)
+class BudgetFeedback:
+    """Finite-batch policy. Disable individual controls for paired ablations."""
+
+    adaptive_window: bool = True
+    payback: bool = True
+    transfer: bool = True
+    detect_drift: bool = True
+    economize: bool = False
+
+
+@dataclass(frozen=True)
+class _Experience:
+    at: float
+    cap: int
+    service: float
+    setup: float
+
+
+class BudgetControl:
+    """One controller per batch. At most one unconfirmed change at a time."""
+
+    interval = 1.
+
+    def __init__(self, db, now, count, options, rates, previous, warm_slots):
+        self.db, self.options, self.count = db, options, count
+        self.pool = self
+        self.maximum = count * 10
+        self.limit = sum(rates) / 60
+        self.initial = count * 4
+        self.previous = previous if options.transfer else None
+        self.inherited = self.previous is not None
+        self.setup_fallback = 0.
+        self.drifted = self.stopped = False
+        self.cap = self.initial
+        if self.inherited:
+            self.cap = min(self.initial + max(1, count // 2), self.previous.cap)
+        self.warm = min(self.maximum, warm_slots)
+        self.setup = deque(maxlen=32)
+        self.epoch = 0
+        self.floor = max(12, self.cap)
+        self.window = self.floor if options.adaptive_window else 64
+        self.samples = []
+        self.trial = None
+        self.reason = 'transfer' if self.inherited else 'start'
+        self.checks = deque(maxlen=512)
+        self.committed = self.cap
+        self.service = 0.
+        self.anchor = None
+        self.quiet = False
+        self.failed = False
+        self.pace = deque(maxlen=max(96, 6*self.initial) + 1)
+        self.down = None
+        self.down_closed = False
+        self.reference = 0.
+        self.settle = self.cap
+
+    def width(self):
+        return self.cap
+
+    def select(self, groups, now, share, remaining):
+        return min(((g.due(now, share), g) for g in groups), key=lambda item: item[0])
+
+    def record(self, sample, generation, setup):
+        now, status, elapsed, _, _ = sample
+        if status != 200:
+            self.failed = True
+            return
+        if setup > 0:
+            self.setup.append(setup)
+        if generation == self.epoch and not self.stopped:
+            self.samples.append((now, max(.000001, elapsed - setup)))
+            if self.options.economize:
+                if self.settle:
+                    self.settle -= 1
+                else:
+                    self.pace.append((now, elapsed))
+
+    def _change(self, cap, reason):
+        self.cap, self.reason = cap, reason
+        self.epoch += 1
+        self.pace.clear()
+        self.settle = cap
+        if reason in ('probe', 'drift', 'rollback'):
+            self.reference = 0.
+        self.samples.clear()
+        self.floor = max(12, self.cap)
+        self.window = self.floor if self.options.adaptive_window else 64
+
+    def _lower(self, remaining, check):
+        """Validate a smaller cap against a stable rate, with bounded exposure."""
+        if self.failed:
+            if self.down:
+                self.down = None
+                self._change(self.committed, 'restore')
+                check['decision'] = self.reason
+                return True
+            return False
+        # Skip one wave from the holdout to avoid counting a boundary burst.
+        # Rate deliberately includes the time spent waiting on the quota gate.
+        size = max(96, self.initial * 6)
+        if len(self.pace) < size + 1:
+            return False
+        span = self.pace[-1][0] - self.pace[0][0]
+        if span <= 0:
+            return False
+        rate = min(self.limit, size / span)
+        load = rate * mean(v for _, v in self.pace)
+        check.update(window_rate=rate, demand=load)
+        if self.down:
+            before, reference = self.down
+            self.down = None
+            check.update(reference=reference, retained=rate/reference,
+                         marginal=(reference-rate)/(before-self.cap))
+            if rate < .99 * reference:
+                self._change(before, 'restore')
+                self.down_closed = True
+            else:
+                self.committed = self.cap
+                self.reference = reference
+                self.reason = 'accept_lower'
+                self.pace.clear()
+            check['decision'] = self.reason
+            return True
+        if self.reference and rate < .90 * self.reference and load > .85 * self.cap:
+            # A once-adequate limit can become binding after a link slowdown.
+            self.committed = self.initial
+            self.reference = 0.
+            self.down_closed = True
+            self.anchor = None
+            self._change(self.initial, 'recover')
+            check['decision'] = self.reason
+            return True
+        if (self.down_closed or self.cap > self.initial or self.cap <= 2*self.count
+                or remaining < 2*size + self.cap or rate < .80*self.limit
+                or load > max(2*self.count, ceil(.75*self.cap))):
+            return False
+        lower = max(2*self.count, ceil(.75*self.cap))
+        # Preserve the original reference across successive reductions.
+        reference = self.reference or rate
+        self.down = (self.cap, reference)
+        check.update(reference=reference, proposed=lower)
+        self._change(lower, 'lower')
+        check['decision'] = self.reason
+        return True
+
+    def _cost(self):
+        if self.setup:
+            return median(self.setup)
+        if self.previous:
+            return self.previous.setup
+        return self.setup_fallback
+
+    def prepare(self, remaining, active):
+        self.warm = max(self.warm, active)
+        # A long validation window can strand work after an abrupt slowdown.
+        # Exit a reduction early if service is busy and completions collapse.
+        ref = self.down[1] if self.down else self.reference
+        if (ref and active >= self.cap - 1 and len(self.pace) >= 33
+                and self.pace[-1][0] - self.pace[-33][0] > 32 / (.75 * ref)):
+            now = self.pace[-1][0]
+            self.checks.append(dict(time=now, remaining=remaining, cap=self.cap, n=32,
+                rate=32 / (now - self.pace[-33][0]), reference=ref, decision='recover'))
+            self.down = None
+            self.down_closed = True
+            self.committed = self.initial
+            self.reference = 0.
+            self.anchor = None
+            self._change(self.initial, 'recover')
+            return
+        if self.down and self.failed:
+            self.down = None
+            self._change(self.committed, 'restore')
+            return
+        if self.stopped or len(self.samples) < self.window:
+            return
+        delays = [s for _, s in self.samples]
+        service = median(delays)
+        # Robust relative uncertainty. This is a decision heuristic, not a CI.
+        spread = 1.4826 * median(abs(s - service) for s in delays) / service
+        error = 1.2533 * spread / math.sqrt(len(delays))
+        # With a long queue, wait through a second wave to reduce the bias
+        # from fast requests completing first. Short jobs cannot afford it.
+        if (self.options.adaptive_window and spread > .15 and remaining > 5*self.cap
+                and len(delays) < 2*self.cap):
+            self.window = 2*self.cap
+            return
+        if self.options.adaptive_window and error > .08 and self.window < 160:
+            self.window = min(160, max(self.window + 8,
+                                       ceil(min(160., len(delays) * (error / .08)**2))))
+            if len(delays) < self.window:
+                return
+        now = self.samples[-1][0]
+        span = now - self.samples[0][0]
+        rate = (len(delays) - 1) / max(.000001, span)
+        self.samples.clear()
+        if self.options.adaptive_window:
+            self.window = self.floor
+        check = dict(time=now, remaining=remaining, cap=self.cap, n=len(delays), service=service,
+                     error=error, rate=rate, setup=self._cost(), available=self.warm)
+        self.checks.append(check)
+        if self.previous and not self.service and self.options.detect_drift:
+            prior = self.previous.service
+            if abs(math.log(service / prior)) > max(math.log(1.35), 3 * error):
+                self.drifted = True
+                # Downweight only the inherited capacity margin and setup
+                # fallback. Discard stale service samples, never mix epochs.
+                weight = min(service, prior) / max(service, prior)
+                margin = round((self.cap - self.initial) * weight)
+                self.committed = self.initial + margin
+                self.setup_fallback = self.previous.setup * weight
+                self.previous = None
+                check.update(retention=weight, retained_cap=self.committed)
+                self._change(self.committed, 'drift')
+                check['decision'] = self.reason
+                return
+        if self.quiet:
+            # A previous losing trial stays closed until service really changes.
+            if abs(math.log(service / self.service)) < max(.35, 3 * error):
+                check['decision'] = 'hold'
+                return
+            self.quiet = False
+            self.anchor = None
+        if self.trial:
+            before, latency, speed = self.trial
+            self.trial = None
+            if (service > latency * (1 + max(.10, error))
+                    and (rate < speed * 1.04 or self.cap * latency < 1.04 * before * service)):
+                self._change(before, 'rollback')
+                self.committed = before
+                self.quiet = True
+                check['decision'] = self.reason
+                return
+            self.committed = self.cap
+        self.service = service
+        # Do not compound queueing delay into the next demand forecast.
+        if self.anchor is None:
+            self.anchor = service
+        target = min(self.maximum, ceil(1.05 * self.limit * min(service, self.anchor)))
+        if self.options.economize:
+            if self.down or target <= self.cap + max(1, int(.05 * self.cap)) or self.reference:
+                if self._lower(remaining, check):
+                    return
+                if self.down:
+                    self.reason = check['decision'] = 'verify_lower'
+                    return
+        if target <= self.cap + max(1, int(.05 * self.cap)):
+            self.reason = check['decision'] = 'sufficient'
+            return
+        step = min(target-self.cap, self.count * (2 if spread < .16 else 1))
+        if spread > .15 and (remaining <= 5*self.cap or self.cap > self.initial):
+            step = min(step, max(1, self.count // 2))
+        higher = self.cap + step
+        # Validation requests also deliver useful results. Reserve only
+        # the last wave and charge uncertainty over the exposed work.
+        waves = 2 if spread > .15 and remaining > 5*higher else 1
+        verification = max(waves*higher, len(delays)) if self.options.adaptive_window else 64
+        free = max(0, remaining - higher)
+        exposure = min(free, verification)
+        current = min(self.limit, self.cap / service)
+        forecast = min(self.limit, higher / service)
+        saving = free * (1/current - 1/forecast)
+        cold = min(step, max(0, higher - self.warm))
+        cost = (self._cost() * cold + error * exposure * service) / higher
+        check.update(saving=saving, cost=cost, verify=verification, cold=cold,
+                     productive=free, exposure=exposure)
+        if self.options.payback and (free == 0 or saving <= cost):
+            self.reason = check['decision'] = 'budget'
+            self.stopped = True
+            return
+        self.trial = self.cap, service, rate
+        self._change(higher, 'probe')
+        check['decision'] = self.reason
+
+    def experience(self, now):
+        if self.service and not self.failed and self.options.transfer and not self.down:
+            return _Experience(now, self.committed, self.service, self._cost())
+
+    def tick(self, now, samples, groups, active, *args):
+        put(self.db, adaptive=dict(policy='budget', cap=self.cap, effective=self.cap,
+            active=active, generation=self.epoch, reason=self.reason, window=self.window,
+            inherited=self.inherited, drifted=self.drifted, stopped=self.stopped,
+            last_check=self.checks[-1] if self.checks else None))
+
+
+@dataclass(frozen=True)
+class PoolFeedback:
+    """Opt-in bounded pool allocation. No cross-batch controller state."""
+
+
+class PoolControl:
+    """Size slots for paced work, validate increases and route the final wave."""
+
+    interval = 1.
+
+    def __init__(self, db, now, count, options, rates, previous, warm_slots):
+        self.db, self.count, self.pool = db, count, self
+        self.rates = [r / 60 for r in rates]
+        self.limit = sum(self.rates)
+        self.initial = self.cap = 4 * count
+        self.maximum = 10 * count
+        self.shares = [6] * count
+        self.duration = [0.] * count
+        self.by_pool = [deque(maxlen=24) for _ in rates]
+        self.checks = deque(maxlen=512)
+        self.samples = []
+        self.epoch = 0
+        self.reason = 'start'
+        self.trial = self.rejected = None
+        self.inherited = self.drifted = self.stopped = False
+        self.failed = False
+
+    def width(self):
+        return self.cap
+
+    def record(self, sample, generation, setup):
+        at, status, elapsed, _, i = sample
+        if generation != self.epoch:
+            return
+        if status != 200:
+            self.failed = True
+            return
+        service = float(max(1e-6, elapsed - setup))
+        self.by_pool[i].append(service)
+        self.samples.append((at, service))
+
+    def prepare(self, remaining, active):
+        if len(self.samples) < 2 * self.cap:
+            return
+        events, self.samples = self.samples, []
+        at = events[-1][0]
+        # The second wave excludes initially fast arrivals and most handshakes.
+        tail = events[-self.cap:]
+        speed = (len(tail)-1) / max(1e-6, at - tail[0][0])
+        service = median(s for _, s in events)
+        # Shrink sparse pools toward the global median, retaining heavy tails
+        # up to a bounded multiple of each pool's own scale.
+        for i, z in enumerate(self.by_pool):
+            bound = 3 * median(z) if z else service
+            self.duration[i] = (sum(min(s, bound) for s in z) + 2 * service) / (len(z) + 2)
+        load = [min(10., r * t) for r, t in zip(self.rates, self.duration)]
+        demand = sum(load)
+        # One square-root headroom term for pooled slots, not one per pool.
+        target = min(self.maximum, max(3 * self.count, ceil(demand + math.sqrt(demand))))
+        before, choice, decision = self.cap, self.cap, 'hold'
+        if self.trial:
+            base, old_speed, old_service = self.trial
+            self.trial = None
+            # At least half of a width increase (in log units) should appear
+            # as capacity rather than latency. Use both signals to reject.
+            ratio = math.sqrt(self.cap / base)
+            if self.cap > base:
+                lost = speed <= old_speed * ratio and service >= old_service * ratio
+            else:
+                lost = speed < old_speed * ratio
+            if self.failed or lost:
+                choice, decision = base, 'rollback'
+                self.rejected = (old_service, self.cap > base)
+            else:
+                decision = 'accept'
+        else:
+            step = ceil(math.sqrt(before))
+            growing = target > before and speed < .98 * self.limit
+            shrinking = target + step < before
+            if not self.failed and (growing or shrinking):
+                proposed = min(target, before + step) if growing else max(target, before - step)
+                # Reconsider a losing direction only after a regime change.
+                if (self.rejected and self.rejected[1] == growing
+                        and .7 < service / self.rejected[0] < 1.4):
+                    decision = 'hold'
+                elif remaining <= 2 * proposed:
+                    decision = 'budget'
+                else:
+                    self.trial = before, speed, service
+                    self.rejected = None
+                    choice, decision = proposed, 'probe' if growing else 'release'
+        self.failed = False
+        if choice != before:
+            self.epoch += 1
+            self.cap = choice
+            for z in self.by_pool:
+                z.clear()
+        # A slow pool needs more slots to make its own rate. The shared cap
+        # prevents the sum of local headroom allowances from inflating load.
+        self.shares = [min(10, max(2, ceil(x * choice / demand) + 2)) for x in load]
+        self.reason = decision
+        self.checks.append(dict(time=at, cap=before, n=len(events), remaining=remaining,
+            decision=decision, rate=speed, service=service, target=target,
+            next_cap=choice, shares=self.shares, duration=self.duration.copy()))
+
+    def select(self, groups, now, share, remaining):
+        # A slow last request can extend completion past the remaining work.
+        # Only the excess over the estimated launch horizon has a time cost.
+        horizon = max(0, remaining - 1) / self.limit
+        fastest = min(self.duration)
+        def priority(g):
+            due = g.due(now, self.shares[g.slot])
+            excess = max(0., self.duration[g.slot] - fastest - horizon)
+            return (max(now, due) + excess, due)
+        group = min(groups, key=priority)
+        return group.due(now, self.shares[group.slot]), group
+
+    def tick(self, now, samples, groups, active, *args):
+        put(self.db, adaptive=dict(policy='pool', cap=self.cap, effective=self.cap,
+            active=active, generation=self.epoch, reason=self.reason, shares=self.shares,
+            last_check=self.checks[-1] if self.checks else None))
+
+
 class Scheduler:
     """One synchronous dispatcher, independent rolling windows, bounded I/O workers.
 
@@ -894,7 +1458,7 @@ class Scheduler:
     """
 
     def __init__(self, limits: Sequence[int], *, database=":memory:", retries=2, classic=False,
-                 feedback: Feedback | None = None):
+                 feedback: Feedback | BudgetFeedback | PoolFeedback | None = None):
         if not 1 <= len(limits) <= 8 or any(
             type(v) is not int or v < 1 for v in limits
         ):
@@ -902,8 +1466,9 @@ class Scheduler:
         if type(retries) is not int or retries < 0:
             raise ValueError("retries must be a nonnegative integer")
         self.groups = [_Group(i, _Budget(v)) for i, v in enumerate(limits)]
-        if feedback is not None and (classic or not isinstance(feedback, Feedback)):
-            raise ValueError("feedback requires a Feedback instance and classic=False")
+        if feedback is not None and (classic or not isinstance(feedback, (Feedback, BudgetFeedback, PoolFeedback))):
+            raise ValueError("feedback requires Feedback, BudgetFeedback or PoolFeedback and classic=False")
+        self._prior = None
         self.feedback = feedback
         self.classic = classic
         self.retries = retries
@@ -927,21 +1492,28 @@ class Scheduler:
         """Last controller snapshot. No input jobs or credentials are stored."""
         return get(self.db, "adaptive", {})
 
-    def run(self, jobs: Sequence[T], fetch: Callable[[T, int], int]) -> int:
+    def run(self, jobs: Sequence[T], fetch: Callable[[T, int], int | PageResult], *,
+            environment: str | None = None, warm_connections: int = 0) -> int:
         """Run independent jobs. fetch(job, zero_based_group) saves one page
-        and returns its nonnegative row count. Only Throttled is retried.
+        and returns its nonnegative row count or PageResult. Only Throttled and Retryable are retried.
+        With BudgetFeedback, reuse a non-secret environment label for similar
+        batches and supply the reusable connection count if available.
         """
+        if type(warm_connections) is not int or warm_connections < 0:
+            raise ValueError("warm_connections must be a nonnegative integer")
+        if environment is not None and (not isinstance(environment, str) or not environment):
+            raise ValueError("environment must be a nonempty label")
         if self.running:
             raise RuntimeError("A scheduler can only run one batch at a time")
         self.running = True
         try:
-            return self._dispatch(jobs, fetch)
+            return self._dispatch(jobs, fetch, environment, warm_connections)
         finally:
             self.running = False
             for group in self.groups:
                 group.pending = 0
 
-    def _dispatch(self, jobs, fetch):
+    def _dispatch(self, jobs, fetch, environment, warm_connections):
         samples = deque()
         active = {}
         retry = deque()
@@ -949,19 +1521,44 @@ class Scheduler:
         pulse = time.monotonic()
         factory = AutoTune if self.classic else Responsive
         adaptive = self.feedback is not None
-        control = (DualControl(self.db, pulse, len(self.groups), self.feedback)
-                   if adaptive else factory(self.db, pulse, len(self.groups)))
+        budget = isinstance(self.feedback, BudgetFeedback)
+        pooled = isinstance(self.feedback, PoolFeedback)
+        aware = pooled or budget or (adaptive and self.feedback.cost_aware)
+        policy = CostControl if aware else DualControl
+        if pooled:
+            control = PoolControl(self.db, pulse, len(self.groups), self.feedback,
+                                  [g.ad.rate for g in self.groups], None, warm_connections)
+        elif budget:
+            previous = None
+            if environment and self._prior and self._prior[0] == environment:
+                if 0 <= pulse - self._prior[1].at <= 300:
+                    previous = self._prior[1]
+            self._prior = None
+            control = BudgetControl(self.db, pulse, len(self.groups), self.feedback,
+                                    [g.ad.rate for g in self.groups], previous, warm_connections)
+        else:
+            control = (policy(self.db, pulse, len(self.groups), self.feedback)
+                       if adaptive else factory(self.db, pulse, len(self.groups)))
         update_at = pulse
         with ThreadPoolExecutor(max_workers=10 * len(self.groups)) as pool:
             while cursor < len(jobs) or active or retry:
                 for f in list(active):
                     if not f.done():
                         continue
-                    idx, g, started, attempt = active.pop(f)
+                    idx, g, started, attempt, generation = active.pop(f)
+                    setup = 0.
                     g.pending -= 1
                     now = time.monotonic()
                     try:
                         rows = f.result()
+                    except Retryable as exc:
+                        if attempt >= self.retries:
+                            raise
+                        # A transport error delays that job only. The retry
+                        # still passes through the normal rolling quota gates.
+                        samples.append((now, 0, now - started, 0, g.slot))
+                        delay = max(exc.retry_after, .25 * 2 ** min(attempt, 6))
+                        retry.append((idx, attempt + 1, now + delay))
                     except Throttled as exc:
                         g.ad.block = max(
                             g.ad.block, now + max(exc.retry_after, 2 ** min(attempt, 6))
@@ -971,14 +1568,23 @@ class Scheduler:
                             raise
                         retry.append((idx, attempt + 1, g.ad.block))
                     else:
+                        if isinstance(rows, PageResult):
+                            setup, rows = rows.connect_seconds, rows.rows
+                            if (type(setup) not in (int, float) or not math.isfinite(setup)
+                                    or setup < 0):
+                                raise ValueError("connect_seconds must be finite and nonnegative")
                         if type(rows) is not int or rows < 0:
                             raise ValueError("fetch must return a nonnegative integer")
                         samples.append((now, 200, now - started, rows, g.slot))
                         total += rows
-                    if adaptive:
+                    if aware:
+                        control.record(samples[-1], generation, setup)
+                    elif adaptive:
                         control.observe(samples[-1])
                 now = time.monotonic()
-                if adaptive and now >= update_at:
+                if aware:
+                    control.prepare(len(jobs) - cursor + len(retry), len(active))
+                if adaptive and not (budget or pooled) and now >= update_at:
                     control.update(now, [item[2] for item in active.values()])
                     update_at = now + .2
                 if now >= pulse:
@@ -1023,11 +1629,21 @@ class Scheduler:
                         cursor += 1
                     g.reserve(now)
                     future = pool.submit(fetch, jobs[idx], g.slot)
-                    active[future] = (idx, g, now, attempt)
+                    active[future] = (idx, g, now, attempt, control.epoch if aware else 0)
                     continue
                 timeout = max(0.001, min(due, pulse) - now)
                 if active:
                     wait(active, timeout=timeout, return_when=FIRST_COMPLETED)
                 else:
                     time.sleep(timeout)
+        if pooled:
+            with self.db:
+                control.tick(time.monotonic(), samples, self.groups, 0)
+        if budget:
+            now = time.monotonic()
+            with self.db:
+                control.tick(now, samples, self.groups, 0)
+            experience = control.experience(now)
+            if environment and experience:
+                self._prior = (environment, experience)
         return total
