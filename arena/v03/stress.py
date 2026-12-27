@@ -58,14 +58,14 @@ class Diagnostic(Match):
         return {} if self.mode == "flux" else super().scheduler_options()
 
 
-def run_case(case, seed, mode):
+def run_case(case, seed, mode, *, controller_cls=None):
     """The controller sees dispatched requests only. Measure on a fixed clock."""
     if case not in CASES or mode not in LOCAL + PEERS:
         raise ValueError((case, mode))
     runner = Diagnostic(case, seed, mode)
     history = []
     if mode in LOCAL:
-        controller = flux.Responsive if mode == "current" else flux.ResponsiveV2
+        controller = controller_cls or (flux.ResponsiveV3 if mode == "current" else flux.ResponsiveV2)
 
         class Observed(controller):
             next_refresh = 30.

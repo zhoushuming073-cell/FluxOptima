@@ -1,0 +1,7 @@
+case,tier,metric,versus,change_pct,low,high,other_median,higher,lower,pairs,masked_median
+writer,all,p95_s,prior,-11.642401,-17.63211,-5.658023,6.9922,19,39,60,5.625
+writer,all,seconds,prior,0.008842,-0.018616,0.03091,1035.521614,13,4,60,1035.608545
+writer,all,mean_active,prior,-10.269579,-15.854603,-4.939274,56.8465,17,43,60,49.0405
+writer,all,p95_s,current,44.804184,37.373247,52.46139,3.4375,60,0,60,5.625
+writer,all,seconds,current,-0.154898,-0.260439,-0.061592,1036.3324035,2,27,60,1035.608545
+writer,all,mean_active,current,31.657497,24.56472,39.100419,32.3675,58,2,60,49.0405

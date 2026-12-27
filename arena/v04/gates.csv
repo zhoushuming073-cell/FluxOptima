@@ -1,0 +1,12 @@
+check,observed_pct,condition,limit_pct,passed
+writer P95 upper bound,-36.333862,<,-5,True
+writer time,0.163994,<=,1,True
+writer time 0.7,0.0,<=,3,True
+writer time 1.0,0.195022,<=,3,True
+writer time 1.4,0.297189,<=,3,True
+drift post rate,0.0,>=,-2,True
+steps post rate,0.0,>=,-2,True
+relief post rate,0.0,>=,-2,True
+busy time,0.0,<=,2,True
+writer recovery,9.119057,>=,-3,True
+24 settings time,0.006806,<=,1,True

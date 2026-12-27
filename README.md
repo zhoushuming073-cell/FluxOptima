@@ -6,54 +6,54 @@
   <a href="BENCHMARK.md"><strong>中文</strong></a> ·
   <a href="#benchmark-results">Benchmarks</a> ·
   <a href="#quickstart">Quickstart</a> ·
-  <a href="arena/v03/README.md">Methods</a> ·
-  <a href="arena/v03/trials.csv">Raw data</a> ·
+  <a href="arena/v04/README.md">Methods</a> ·
+  <a href="arena/v04/trials.csv">Raw data</a> ·
   <a href="LICENSE">MIT</a>
 </p>
 
-**FluxOptima v0.3.0** tunes concurrency for paginated downloads. Supply a fetch function and the request budget for each independent quota pool. FluxOptima estimates how many requests should be in flight, probes higher limits and backs off when extra work builds a queue.
+**FluxOptima v0.4.0** tunes concurrency for paginated downloads. Supply a fetch function and the request budget for each independent quota pool. FluxOptima estimates how many requests should be in flight, probes higher limits and backs off when extra work builds a queue.
 
 **Python 3.10+** · **Standard library only** · **Experimental**
 
 ## Benchmark results
 
-**Within 3.2% of the fastest median in all four recovery tests.** FluxOptima finished first when backend pressure cleared, and within 1% of the leader when it stayed high. On gradually rising latency and small steps, several peers reached the quota ceiling sooner.
+**38.98% lower P95 request latency under slow writes.** Across 60 paired simulations against the previous default, v0.4 used 31.85% fewer in-flight requests on average and took 0.16% longer to finish the batch. P95 improved in 59 of 60 pairs. These are simulated results for one bottleneck, with three service-time multipliers.
 
-![Recovery benchmark across seven controllers](arena/v03/recovery.png)
+When a shared writer is already busy, extra workers can spend their time waiting in its queue. FluxOptima now checks whether the batch has enough work left to benefit from a trial. It also looks for persistent latency and a link between page size and completion gaps. A change in those signals lets it resume tuning without waiting out a fixed pause.
 
-Each test used 5,000 pages and 20 matched seeds. The largest gap is a descriptive comparison of four simulated settings. [All recovery metrics](arena/v03/stress_summary.csv) · [Paired intervals](arena/v03/effects.csv)
+### What happens when the writer recovers?
 
-### The standard suite
+![Median batch times and P95 for seven controllers in two matched environments](arena/v04/writer.png)
 
-**3.79% to 25.23% less batch time** across the full suite against six controllers from five projects. The public default ran on the same simulated API as each peer. Eight scenarios × three service-time multipliers × ten paired seeds × seven controllers gave 1,680 runs with 12,000 pages each.
+All seven controllers were run on 20 fresh seeds in each setting. The first 90 seconds matched exactly for each controller and seed. When the writer sped up, FluxOptima finished in 248.40 s against Botocore's 244.38 s. FluxOptima's median P95 was 3.03 s against Botocore's 7.09 s. Against the previous default, its page rate in seconds 100–180 rose 9.12%.
 
-![How removing backend congestion changes the results](arena/v03/overview.png)
+**Where the rule falls short.** In a separate replay hiding page sizes from the controller, the P95 reduction shrank to 11.64%. Skipping late probes in short batches also increased completion time slightly. [Held-out comparisons](arena/v04/effects.csv) · [Masked outputs](arena/v04/mask_effects.csv) · [Frozen criteria](https://github.com/zhoushuming073-cell/FluxOptima/blob/01799d76652d5af627e23117b13c723ca6636589/research/probe_value/PROTOCOL.md)
 
-The shared backend penalizes excess requests even when it sends no HTTP 429. Removing these three settings puts Gradient2 and Botocore ahead. At 0.7×, five controllers finish faster, by 0.28% to 1.02%.
+### Standard benchmark
+
+Across 24 equally weighted settings, FluxOptima took **3.77% to 25.21% less batch time** than each of the six external controllers. Removing backend congestion puts Gradient2 and Botocore ahead. Against the previous default the overall time change was +0.007%.
+
+![Effect of removing congestion](arena/v04/overview.png)
 
 | Controller | 0.7× | 1.0× | 1.4× | All 24 | Without congestion | W / T / L |
 |---|---:|---:|---:|---:|---:|---:|
-| adaptive-concurrency | +13.40% | +24.54% | +36.04% | **+25.23%** | +27.20% | 19 / 5 / 0 |
-| Netflix Gradient2 | -0.51% | +3.67% | +8.03% | **+3.79%** | -0.29% | 4 / 17 / 3 |
-| Netflix AIMD | -0.67% | +4.91% | +11.79% | **+5.49%** | +1.43% | 6 / 13 / 5 |
-| AdaptivePID | -0.66% | +5.13% | +23.06% | **+9.77%** | +6.20% | 8 / 10 / 6 |
-| Scrapy AutoThrottle | -0.28% | +6.45% | +12.56% | **+6.39%** | +2.98% | 10 / 11 / 3 |
-| Botocore adaptive | -1.02% | +11.43% | +11.55% | **+7.50%** | -1.03% | 2 / 11 / 11 |
+| adaptive-concurrency | +13.40% | +24.52% | +36.00% | **+25.21%** | +27.17% | 19 / 5 / 0 |
+| Netflix Gradient2 | -0.51% | +3.65% | +8.00% | **+3.77%** | -0.31% | 4 / 16 / 4 |
+| Netflix AIMD | -0.67% | +4.89% | +11.75% | **+5.46%** | +1.40% | 6 / 13 / 5 |
+| AdaptivePID | -0.66% | +5.11% | +23.01% | **+9.74%** | +6.17% | 8 / 10 / 6 |
+| Scrapy AutoThrottle | -0.28% | +6.43% | +12.54% | **+6.38%** | +2.96% | 10 / 11 / 3 |
+| Botocore adaptive | -1.02% | +11.41% | +11.53% | **+7.49%** | -1.05% | 2 / 11 / 11 |
 
-Positive numbers mean less time for FluxOptima. Each setting uses the median paired time ratio. Aggregates give every setting equal weight via the geometric mean of ratios. A tie means within ±1%. Scrapy and Botocore regulate request timing. All controllers share the same dispatcher. These comparisons cover control decisions in virtual time, excluding framework overhead and real network I/O.
+The fixed panel contains 1,680 runs. We ran the default on all 240 workloads and reused 1,440 matched external records, verifying 12 by replay. The new writer tests above ran all six peers from scratch. Each comparison uses the median of paired time ratios and their geometric mean across settings. Positive savings favor FluxOptima. A tie is within ±1%. The common dispatcher uses virtual time and excludes the controllers' CPU overhead. These are comparisons of control decisions under fixed configurations.
 
 <details>
-<summary><strong>All 144 head-to-head comparisons</strong></summary>
+<summary><strong>All 144 head-to-head comparisons and resource use</strong></summary>
 
-![Per-setting paired savings for all six peers](arena/v03/matrix.png)
+![Per-setting batch savings](arena/v04/matrix.png)
 
-</details>
-
-### Throughput and cost
-
-| Controller | Batch s ↓ | M rows/min ↑ | P95 s ↓ | Mean in flight ↓ | Peak | Total 429s |
+| Controller | Batch s ↓ | M rows/min ↑ | P95 s ↓ | Mean in flight | Peak | Total 429s |
 |---|---:|---:|---:|---:|---:|---:|
-| FluxOptima | 583.3 | 3.626 | 3.58 | 46.28 | 80 | 60 |
+| FluxOptima | 583.6 | 3.625 | 3.19 | 44.02 | 80 | 60 |
 | adaptive-concurrency | 799.0 | 2.790 | 3.07 | 29.06 | 37 | 60 |
 | Netflix Gradient2 | 616.3 | 3.528 | 4.30 | 49.96 | 80 | 60 |
 | Netflix AIMD | 633.6 | 3.492 | 4.30 | 45.80 | 80 | 60 |
@@ -61,19 +61,11 @@ Positive numbers mean less time for FluxOptima. Each setting uses the median pai
 | Scrapy AutoThrottle | 630.8 | 3.431 | 4.23 | 46.98 | 80 | 60 |
 | Botocore adaptive | 666.8 | 3.468 | 4.53 | 53.51 | 80 | 60 |
 
-The first four columns after the name average the 24 setting medians. P95 is computed per run on successful requests. Peak and HTTP 429 totals cover all 240 standard runs per controller. In-flight work is a resource proxy. CPU time, memory and energy were not measured.
+The first four numeric columns average 24 setting medians. Peak and HTTP 429 totals cover all 240 standard runs per controller. In-flight requests are a proxy for occupied slots. No CPU, memory or energy claims are implied.
 
-[Per-setting data and 95% intervals](arena/v03/summary.csv) · [Aggregate intervals](arena/v03/scores.csv) · [Versions, scenarios and limitations](arena/v03/README.md)
+</details>
 
-## What changed
-
-A stable limit can leave capacity idle. When requests keep filling the available slots while throughput falls below budget, v0.3 briefly tries a higher limit, returns to the original one and estimates what that original limit would have delivered during the trial. It keeps the increase only if the measured gain clears a margin and latency stays within bounds.
-
-**Latency warning.** On the standard suite, batch time changed by just +0.008% against the previous default. When a serial writer limited throughput at 1.0×, request P95 rose **29.88%**. Test on your own workload before upgrading a latency-sensitive pipeline. [All paired changes](arena/v03/regression.csv)
-
-**Trade-off.** In the paired recovery tests, page throughput in seconds 100–180 increased 16.97% over the previous default across drift and small steps. On this measure, FluxOptima was 1.07% behind a simple 30-second reset. Once pressure cleared, FluxOptima delivered 22.90% more pages per second in seconds 100–130 than the reset rule. Persistent pressure raised request P95 by 7.01% against the previous default. [Protocol and model](https://github.com/zhoushuming073-cell/FluxOptima/tree/c04d9748cc8c7c7ff386759a6893a8a1ccdeb4a1/research/escape) · [Technical results](arena/v03/README.md)
-
-All configured pools remain eligible, subject to cooldowns. Each batch starts with four slots per pool and allows up to ten. The new policy uses completed requests and quota state. No extra sensors, trained model or synthetic requests are required. The legacy pool-search policy remains accessible with `classic=True`.
+[All methods and results](arena/v04/README.md) · [Raw fixed panel](arena/v04/trials.csv) · [Writer runs](arena/v04/diagnostic.csv) · [Paired comparisons](arena/v04/holdout.csv)
 
 ## Quickstart
 
@@ -95,20 +87,23 @@ Each callback must be thread-safe, perform one bounded request, save the page id
 
 Use 1–8 independently authorized pools. Group credentials sharing a quota together and respect aggregate provider limits. Reuse one scheduler instance across batches. Rolling windows and cooldowns live in memory and do not coordinate across processes or restarts. Keep pagination state, validation and checkpoints in the adapter. An optional dedicated `database="tuning.sqlite3"` stores the latest decision snapshot, available as `scheduler.status`.
 
+See `scheduler.status["last_check"]` for the most recent optional probe decision and `scheduler.status["deferred"]` for deferral counts. A positive estimated payoff is a heuristic. The scheduler never sends extra synthetic requests.
+
 ## Reproduce the benchmark
 
-From the repository root, use Python 3.12 and Java 21. Setup downloads pinned assets with checksum verification. The simulation runs offline without API keys.
+Run from the project root with Python 3.12 and Java 21. Setup requires internet access. Simulation uses no credentials.
 
 ```sh
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r arena/requirements.txt 'pytest>=8'
 python -m arena.assets
-python -m arena.v03.run --workers 2
-python -m arena.v03.reference
-python -m arena.v03.stress --workers 2
-python -m arena.v03.report
+python -m arena.v04.run --workers 3
+python -m arena.v04.holdout --workers 3
+python -m arena.v04.diagnostic --workers 3
+python -m arena.v04.sensitivity
+python -m arena.v04.report
 python -m pytest -q
 ```
 
-To rebuild all three figures from the checked-in CSV files, install the benchmark requirements and run `python -m arena.v03.report`. Library use requires only the Python standard library.
+Add `--fresh` to the v04.run command to execute the entire external panel. To rebuild charts from published data, install the benchmark requirements and run `python -m arena.v04.report`.
