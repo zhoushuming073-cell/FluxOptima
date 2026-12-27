@@ -1,3 +1,5 @@
+> 历史实验归档。本页保留当时的版本和数据。[查看 v0.5.0 八种方案实测](../arena/v05/README.md)
+
 # FluxOptima 离线调度实验
 
 本目录评估 [FluxOptima v0.1.0 调度代码](https://github.com/zhoushuming073-cell/FluxOptima/blob/b7baf937e4a7b74e451473b6df3dd99c134ec352/fluxoptima.py) 在固定分页任务上的**整批完成时间**。模拟 API 不读取行情或密钥。完成依赖安装后，实验全程离线。

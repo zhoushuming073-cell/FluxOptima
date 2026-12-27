@@ -1,3 +1,5 @@
+> 历史实验归档。本页保留当时的版本和数据。[查看 v0.5.0 八种方案实测](../v05/README.md)
+
 # FluxOptima v0.4.0 · 何时值得主动探测
 
 [中文首页](../../BENCHMARK.md) · [事前约定](https://github.com/zhoushuming073-cell/FluxOptima/blob/01799d76652d5af627e23117b13c723ca6636589/research/probe_value/PROTOCOL.md) · [冻结模型](https://github.com/zhoushuming073-cell/FluxOptima/blob/01799d76652d5af627e23117b13c723ca6636589/research/probe_value/FREEZE.md) · [全部判定](gates.csv) · [配对区间](effects.csv)

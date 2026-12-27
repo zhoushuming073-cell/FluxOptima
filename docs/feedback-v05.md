@@ -1,6 +1,6 @@
-# Experimental feedback policy for 0.5
+# FluxOptima v0.5.0 feedback policy
 
-The default scheduler keeps the 0.4 control logic. Select the candidate explicitly.
+Pass `feedback=Feedback()` to enable latency feedback. Omitting it preserves the previous scheduling behavior.
 
 ```python
 from fluxoptima import Feedback, Scheduler
@@ -22,9 +22,15 @@ Pass an existing fetch function that returns a nonnegative integer row count. A 
 
 The status snapshot includes the slow target in `cap`, the admission target in `effective`, the fast decision in `guard`, the count of late requests in `overdue`, four recent latency quantiles in `latency` (50, 90, 95 and 99 percent) and time-based scores in `pool_risk`. The short latency sample is a control signal. Use batch-level request logs for reporting percentiles.
 
-This candidate needs workload-specific evaluation. A shared queue or a burst affecting many consecutive requests can make extra concurrency counterproductive. Benchmark independent runs with identical work, separate quota compliance checks and paired output validation.
+This policy needs workload-specific evaluation. A shared queue or a burst affecting many consecutive requests can make extra concurrency counterproductive. Benchmark independent runs with identical work, separate quota compliance checks and paired output validation.
 
 ## Field test
+
+The [v0.5.0 benchmark](../arena/v05/README.md) compares the released policy with six external controllers and a fixed limit of 32. The [per-batch data](../arena/v05/rounds.csv) include execution order, elapsed time, failed attempts and route changes. Run `python3 arena/v05/verify.py` to check the comparisons offline.
+
+## Earlier four-controller experiment
+
+This was a separate development run with longer batches and a different set of controllers. Its timings are kept for historical comparison and excluded from the release benchmark.
 
 Four controllers used the same HTTP transport, persistence code and rolling budgets in a single process. Each round sampled 404 intervals across 101 Nasdaq-100 securities from the end of 2025, covering years from 2016 through 2025. Each controller independently downloaded the same ordered sample of Alpaca SIP one-minute bars. We rotated the order of controllers across rounds and compared the SHA-256 digests of their compressed Parquet outputs. The field test enabled `fast` and `finish` and left `pools` disabled.
 
