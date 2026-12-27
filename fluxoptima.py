@@ -483,7 +483,13 @@ class ResponsiveV2:
             self._adjust(now, groups, recent)
         put(self.db, adaptive=dict(policy="responsive", cap=self.cap, pools=self.count,
                                    reason=self.reason, testing=self.reference is not None,
-                                   active=active, samples=len(recent)))
+                                   active=active, samples=len(recent), **self._extra_status()))
+
+    def _extra_status(self):
+        return {}
+
+    def _normal_probe(self, now):
+        return True
 
     def _adjust(self, now, groups, recent):
         by_pool = [[] for _ in groups]
@@ -533,6 +539,8 @@ class ResponsiveV2:
         elif target > self.cap + band and self.anchor is None and (
                 rate < .975 * sum(g.ad.rate for g in groups) / 60
                 or target - self.cap >= self.count):
+            if not self._normal_probe(now):
+                return
             self.reference = (self.cap, latency, rate)
             # When every pool needs almost all ten slots, catch up faster.
             step = 2 * self.count if min(loads) >= 8 else self.count
@@ -555,7 +563,7 @@ class _Probe:
     during: _Window | None = None
 
 
-class Responsive(ResponsiveV2):
+class ResponsiveV3(ResponsiveV2):
     """Test stale caps with an A-B-A comparison using completed work only."""
 
     def __init__(self, db, now, count):
@@ -644,9 +652,121 @@ class Responsive(ResponsiveV2):
             return
         demand = min(load, demand)
         higher = min(10 * self.count, self.cap + ceil(self.cap / 8), ceil(1.08 * demand) + 1)
+        if not self._admit(now, window, higher, budget):
+            return
         self.reference = (self.cap, window.latency, window.rate)
         self.probe = _Probe(window, self.cap, higher, now)
         self._set(now, higher, "challenge")
+
+    def _admit(self, now, window, higher, budget):
+        return True
+
+
+class Responsive(ResponsiveV3):
+    """Admit optional A-B-A probes only when they have room to pay back."""
+
+    def __init__(self, db, now, count):
+        super().__init__(db, now, count)
+        self._backlog = None
+        self._samples = ()
+        self.deferred = {"short_batch": 0, "persistent": 0, "queued": 0}
+        self.last_check = None
+
+    def tick(self, now, samples, groups, active, *args):
+        # The dispatcher includes queued, running and delayed jobs in remaining.
+        # Direct calls without a queue length still get the persistence check.
+        self._backlog = max(0, args[2] - active) if len(args) > 2 else None
+        self._samples = samples
+        if self.anchor is not None and self.probe is None and now - self.changed >= 12:
+            self._reconsider(now, groups)
+        try:
+            super().tick(now, samples, groups, active, *args)
+        finally:
+            self._samples = ()
+
+    def _extra_status(self):
+        return dict(deferred=self.deferred, last_check=self.last_check)
+
+    @staticmethod
+    def _variation(z):
+        """Adjacent difference energy divided by twice the centered energy."""
+        if len(z) < 32:
+            return None
+        center = sum(z) / len(z)
+        scatter = sum((x - center)**2 for x in z)
+        if scatter <= 1e-12:
+            return None
+        return sum((x-y)**2 for x, y in zip(z, z[1:])) / (2 * scatter)
+
+    @staticmethod
+    def _paced_by_rows(events, threshold=.75):
+        # If the gap before each completion scales with its output size,
+        # work may already be queued at a shared serialized stage.
+        if len(events) < 32:
+            return False
+        sizes = [e[3] for e in events[1:]]
+        gaps = [b[0]-a[0] for a, b in zip(events, events[1:])]
+        x = sum(sizes) / len(sizes)
+        y = sum(gaps) / len(gaps)
+        cross = sum((n-x)*(g-y) for n, g in zip(sizes, gaps))
+        xx = sum((n-x)**2 for n in sizes)
+        yy = sum((g-y)**2 for g in gaps)
+        return cross > 0 and xx > 0 and yy > 1e-12 and cross**2 > threshold * xx * yy
+
+    def _normal_probe(self, now):
+        # Strong evidence of serialized output also vetoes routine expansion.
+        # Reevaluate on fresh completions every tick, without a fixed lockout.
+        events = [e for e in self._samples if e[0] > now-6 and e[1] == 200
+                  and e[0]-e[2] >= self.changed - 1e-8]
+        if self._paced_by_rows(events, threshold=.95):
+            self.deferred["queued"] += 1
+            return False
+        return True
+
+    def _reconsider(self, now, groups):
+        # A blocked provider always retains its own hard cooldown.
+        if any(g.ad.block > now for g in groups):
+            return
+        prior, recent = [], []
+        for e in self._samples:
+            if e[0] > now-18 and e[1] == 200 and e[0]-e[2] >= self.changed-1e-8:
+                (recent if e[0] > now-6 else prior).append(e)
+        if len(prior) < 32 or len(recent) < 32:
+            return
+        if prior[-1][0]-prior[0][0] < 4 or recent[-1][0]-recent[0][0] < 4:
+            return
+        if median(e[2] for e in recent) > .85 * median(e[2] for e in prior):
+            return
+        def rate(events):
+            return (len(events)-1)/(events[-1][0]-events[0][0])
+        if (rate(recent) > 1.15 * rate(prior) and self._paced_by_rows(prior)
+                and not self._paced_by_rows(recent)):
+            self.anchor = None
+            self.witness = None
+            self.retry_at = now
+
+    def _admit(self, now, window, higher, budget):
+        rate = window.rate
+        forecast = min(budget, rate * higher / self.cap)
+        # Seconds available after two fresh observation windows, converted to
+        # potential time saved. Charge one drain of the extra slots.
+        payoff = None
+        if self._backlog is not None:
+            available = max(0., self._backlog / rate - 2 * (4 + window.latency))
+            payoff = available * (1 - rate / forecast) - (higher - self.cap) / rate
+        events = [e for e in self._samples if e[0] > now-18 and e[1] == 200
+                  and e[0]-e[2] >= self.changed-1e-8]
+        variation = self._variation([e[2] for e in events])
+        decision = "probe"
+        if payoff is not None and payoff <= 0:
+            decision = "short_batch"
+        elif self._paced_by_rows(events) or (variation is not None and variation < .5):
+            decision = "persistent"
+        self.last_check = dict(decision=decision, net_seconds=payoff, variation=variation)
+        if decision != "probe":
+            self.deferred[decision] += 1
+            return False
+        return True
 
 
 class Scheduler:
