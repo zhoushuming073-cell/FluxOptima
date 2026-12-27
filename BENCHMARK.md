@@ -2,11 +2,53 @@
   <img src="docs/assets/fluxoptima.svg" width="100%" alt="FluxOptima — Stop guessing how many workers you need.">
 </p>
 
-[English](README.md) · [实验设计与全表](arena/v04/README.md) · [逐场数据](arena/v04/trials.csv) · [MIT](LICENSE)
+[English](README.md) · [新策略说明](docs/feedback-v05.md) · [逐轮计时](docs/v05-rounds.csv) · [MIT](LICENSE)
 
-# FluxOptima v0.4.0
+# FluxOptima v0.5.0
 
-给出分页任务和各独立配额池每分钟的请求预算，调度器根据成功响应估计并发需求。多开请求带来明显排队、吞吐改善不足时，调度器会回退。
+FluxOptima 根据各个独立配额池的请求预算和实时响应速度调整下载并发。核心库仅使用 Python 3.10 及以上版本的标准库。
+
+v0.5.0 新增可选的延迟反馈策略。少量慢请求占用槽位时，调度器可临时增加在途任务。延迟持续扩散时，它会降低并发上限。临近批次结束，优先选择响应快且积压少的可用池。所有派发仍受原有配额和冷却限制，不会主动重复请求同一任务。
+
+显式传入 `feedback=Feedback()` 即可启用。省略该参数时继续使用 v0.4 默认策略。
+
+## 接入
+
+在仓库根目录运行 `python3 -m pip install .`，也可直接复制 [fluxoptima.py](fluxoptima.py)。
+
+```python
+from fluxoptima import Feedback, Scheduler
+
+def fetch(page, group):
+    # 实际使用时，在此请求一页数据并幂等写入。
+    rows = range(page * 50, (page + 1) * 50)
+    return len(rows)
+
+with Scheduler(limits=[200] * 8, feedback=Feedback()) as scheduler:
+    print(scheduler.run(range(16), fetch))  # 800
+```
+
+
+每个配额池必须独立授权，共享限额的凭据归为同一池。回调需保证线程安全，单次只发一个请求，自行设置超时、幂等写入和断点。遇到限流抛出 `fluxoptima.Throttled(retry_after=秒数)`。默认重试两次，任务可能转到其他可用池。滚动限额与冷却状态只保留在当前实例内。
+
+每批从每池 4 个槽位开始，最多 10 个。默认保持所有池可用，冷却时单独暂停。数据库保存最近决策快照，默认新批次重新估算。使用更早的控制器可单独传 `classic=True`。[复现命令与完整配置](arena/v04/README.md)
+
+## 真实下载对照
+
+每个方案分别完成 8 轮、3,232 个区间、12,167,420 根分钟线。以派发到压缩分片落盘的耗时计算，v0.5 的吞吐量比 v0.4 高 **16.09%**，比 Netflix Gradient2 高 **9.21%**，两项对比均在 8 轮中赢了 6 轮。
+
+| 方案 | 万根/分 ↑ | P95 秒 ↓ | P99 秒 ↓ | 最后 1% 平均秒数 ↓ |
+|---|---:|---:|---:|---:|
+| FluxOptima 0.5 开启反馈 | **278.30** | **6.910** | 12.398 | **1.332** |
+| Netflix Gradient2 | 254.84 | 7.371 | **10.829** | 1.783 |
+| FluxOptima 0.4 | 239.72 | 9.372 | 15.029 | 2.114 |
+| 固定 32 并发 | 178.64 | 11.408 | 22.634 | 3.166 |
+
+第 9 轮因网络异常中断，只计入四份输出完全一致的前 8 轮。相对 v0.4 和 Gradient2 的吞吐量变化，按轮重采样的 95% 区间分别为 −1.28% 至 +35.05%、−1.06% 至 +19.80%。两个区间都包含零。Gradient2 的 P99 延迟更低，现有证据不足以证明新版持续领先。
+
+可在仓库根目录运行 `python3 docs/verify_v05.py` 复核吞吐差异和区间估计。公开文件仅包含基准统计，未包含原始行情。
+
+# 历史结果 · v0.4 模拟实验
 
 ## 慢写入下，请求 P95 下降 38.98%
 
@@ -54,24 +96,3 @@
 | Botocore adaptive | 666.8 | 3.468 | 4.53 | 53.51 | 80 | 60 |
 
 前四个数值列取 24 组中位数的算术平均。峰值和 429 总数按各自 240 场统计。使用统一派发器和虚拟时钟，未计入控制器自身的计算开销。
-
-## 接入
-
-在仓库根目录运行 `python3 -m pip install .`，也可直接复制 [fluxoptima.py](fluxoptima.py)。
-
-```python
-from fluxoptima import Scheduler
-
-def fetch(page, group):
-    # Replace with one bounded request and an idempotent write.
-    rows = range(page * 50, (page + 1) * 50)
-    return len(rows)
-
-with Scheduler(limits=[200] * 8) as scheduler:
-    print(scheduler.run(range(16), fetch))  # 800
-```
-
-
-每个配额池必须独立授权，共享限额的凭据归为同一池。回调需保证线程安全，单次只发一个请求，自行设置超时、幂等写入和断点。遇到限流抛出 `fluxoptima.Throttled(retry_after=秒数)`。默认重试两次，任务可能转到其他可用池。滚动限额与冷却状态只保留在当前实例内。
-
-每批从每池 4 个槽位开始，最多 10 个。默认保持所有池可用，冷却时单独暂停。数据库保存最近决策快照，默认新批次重新估算。兼容旧行为可传 `classic=True`。[复现命令与完整配置](arena/v04/README.md)

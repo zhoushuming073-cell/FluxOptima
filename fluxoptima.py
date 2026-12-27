@@ -769,6 +769,122 @@ class Responsive(ResponsiveV3):
         return True
 
 
+@dataclass(frozen=True)
+class Feedback:
+    """Opt-in 0.5 policy switches. No additional requests or quota allowances."""
+
+    fast: bool = True
+    pools: bool = False
+    finish: bool = True
+
+
+class DualControl(Responsive):
+    """Keep the slow optimizer separate from a reversible admission ceiling."""
+
+    def __init__(self, db, now, count, options):
+        super().__init__(db, now, count)
+        self.options = options
+        self.ceiling = 10 * count
+        self.reserve = 0
+        self.recent = deque(maxlen=max(32, count * 8))
+        self.pool_times = [deque(maxlen=16) for _ in range(count)]
+        self.errors = [0.] * count
+        self.risk = [1.] * count
+        self.spread = [0] * count
+        self.slow = self.fast = None
+        self.changed_fast = now
+        self.last_pressure = None
+        self.last_isolated = None
+        self.guard = "observe"
+        self.overdue = 0
+        self.tails = (0., 0., 0., 0.)
+
+    def observe(self, sample):
+        _, code, dt, _, slot = sample
+        self.errors[slot] = .85 * self.errors[slot] + .15 * (code != 200)
+        if code != 200:
+            return
+        self.pool_times[slot].append(dt)
+        self.recent.append(dt)
+        # Capped influence: a single bad response must not close the gate.
+        if self.slow is None:
+            self.fast = self.slow = max(dt, 1e-6)
+        value = min(3 * self.slow, dt)
+        self.fast += .14 * (value - self.fast)
+        self.slow += .012 * (value - self.slow)
+
+    def width(self):
+        return min(self.cap + self.reserve, self.ceiling)
+
+    def update(self, now, started):
+        if len(self.recent) < 24:
+            return
+        values = sorted(self.recent)
+        self.tails = tuple(values[ceil(p * len(values)) - 1] for p in (.5, .9, .95, .99))
+        mid, _, p95, _ = self.tails
+        threshold = 2 * max(mid, self.slow, 1e-6)
+        self.overdue = sum(now - start > threshold for start in started)
+        if self.options.pools or self.options.finish:
+            for i, times in enumerate(self.pool_times):
+                if len(times) >= 6:
+                    self.risk[i] = (median(times) + .2 * sorted(times)[ceil(.9*len(times))-1]) * (1+3*self.errors[i])
+            typical = max(1e-6, median(self.risk))
+            for i, cost in enumerate(self.risk):
+                # Keep probes possible. Reuse capacity on healthy pools.
+                self.spread[i] = 2 if cost > 2*typical and self.errors[i] < .05 else 0
+        if not self.options.fast or now - self.changed_fast < max(.5, self.slow / 2):
+            return
+        # When the median is steady, isolate slow in-flight jobs instead
+        # of penalizing the healthy majority. This never resends a job.
+        isolated = (p95 > 2.5 * mid and mid <= 1.25 * self.slow
+                    and self.overdue < .65 * self.cap and self.fast <= 1.40 * self.slow)
+        if isolated and self.overdue:
+            self.last_isolated = now
+            self.reserve = min(2 * self.count, max(self.reserve, self.overdue))
+        elif self.last_isolated is None or now - self.last_isolated >= self.slow:
+            self.reserve = 0
+        pressure = (self.fast > 1.30 * self.slow and p95 > 2 * mid and
+                    self.overdue >= max(2, ceil(.12 * self.width())))
+        if pressure:
+            if self.last_pressure is None:
+                self.last_pressure = now
+                return
+            if now - self.last_pressure < min(2., .35 * self.slow):
+                return
+            self.reserve = 0
+            self.ceiling = min(self.ceiling, max(min(self.cap, 2*self.count),
+                                                self.width() - max(1, ceil(self.width()/8))))
+            self.guard = "backoff"
+        else:
+            self.last_pressure = None
+            if self.ceiling >= 10*self.count:
+                self.guard = "isolate" if self.reserve else "observe"
+                return
+            self.ceiling = min(10*self.count, self.ceiling + max(1,self.count//2))
+            self.guard = "recover"
+        self.changed_fast = now
+
+    def select(self, groups, now, share, remaining):
+        finish = self.options.finish and remaining <= self.width()
+        typical = median(self.risk) if finish else 0
+
+        def priority(g):
+            # No risk score may bypass a rolling window, pacing or cooldown.
+            slots = share + (self.spread[g.slot] if self.options.pools else 0)
+            if finish and self.risk[g.slot] > 2 * typical:
+                slots = min(slots, 1)
+            due = g.due(now, min(10, max(1, slots)))
+            if finish and due <= now:
+                return (now, self.risk[g.slot] * (1 + g.pending / share), due)
+            return (max(now, due), math.inf, due)
+        group = min(groups, key=priority)
+        return priority(group)[-1], group
+
+    def _extra_status(self):
+        return dict(super()._extra_status(), effective=self.width(), guard=self.guard,
+                    latency=self.tails, overdue=self.overdue, pool_risk=self.risk)
+
+
 class Scheduler:
     """One synchronous dispatcher, independent rolling windows, bounded I/O workers.
 
@@ -777,7 +893,8 @@ class Scheduler:
     Use classic=True for the original tuning policy.
     """
 
-    def __init__(self, limits: Sequence[int], *, database=":memory:", retries=2, classic=False):
+    def __init__(self, limits: Sequence[int], *, database=":memory:", retries=2, classic=False,
+                 feedback: Feedback | None = None):
         if not 1 <= len(limits) <= 8 or any(
             type(v) is not int or v < 1 for v in limits
         ):
@@ -785,6 +902,9 @@ class Scheduler:
         if type(retries) is not int or retries < 0:
             raise ValueError("retries must be a nonnegative integer")
         self.groups = [_Group(i, _Budget(v)) for i, v in enumerate(limits)]
+        if feedback is not None and (classic or not isinstance(feedback, Feedback)):
+            raise ValueError("feedback requires a Feedback instance and classic=False")
+        self.feedback = feedback
         self.classic = classic
         self.retries = retries
         self.db = sqlite3.connect(database)
@@ -828,7 +948,10 @@ class Scheduler:
         total = cursor = 0
         pulse = time.monotonic()
         factory = AutoTune if self.classic else Responsive
-        control = factory(self.db, pulse, len(self.groups))
+        adaptive = self.feedback is not None
+        control = (DualControl(self.db, pulse, len(self.groups), self.feedback)
+                   if adaptive else factory(self.db, pulse, len(self.groups)))
+        update_at = pulse
         with ThreadPoolExecutor(max_workers=10 * len(self.groups)) as pool:
             while cursor < len(jobs) or active or retry:
                 for f in list(active):
@@ -852,7 +975,12 @@ class Scheduler:
                             raise ValueError("fetch must return a nonnegative integer")
                         samples.append((now, 200, now - started, rows, g.slot))
                         total += rows
+                    if adaptive:
+                        control.observe(samples[-1])
                 now = time.monotonic()
+                if adaptive and now >= update_at:
+                    control.update(now, [item[2] for item in active.values()])
+                    update_at = now + .2
                 if now >= pulse:
                     for g in self.groups:
                         g.trim(now)
@@ -873,11 +1001,14 @@ class Scheduler:
                 if cursor == len(jobs) and not active and not retry:
                     break
                 enabled = self.groups[: control.pool.count]
-                width = min(control.cap, 10 * len(enabled))
+                width = min(control.width() if adaptive else control.cap, 10 * len(enabled))
                 share = min(10, ceil(width / len(enabled)) + 2)
-                due, g = min(
-                    ((g.due(now, share), g) for g in enabled), key=lambda pair: pair[0]
-                )
+                if adaptive:
+                    due, g = control.select(enabled, now, share, len(jobs) - cursor + len(retry))
+                else:
+                    due, g = min(
+                        ((g.due(now, share), g) for g in enabled), key=lambda pair: pair[0]
+                    )
                 if len(active) >= width:
                     due = math.inf
                 ready = next((item for item in retry if item[2] <= now), None)

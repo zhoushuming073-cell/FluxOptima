@@ -6,16 +6,61 @@
   <a href="BENCHMARK.md"><strong>中文</strong></a> ·
   <a href="#benchmark-results">Benchmarks</a> ·
   <a href="#quickstart">Quickstart</a> ·
-  <a href="arena/v04/README.md">Methods</a> ·
-  <a href="arena/v04/trials.csv">Raw data</a> ·
+  <a href="docs/feedback-v05.md">Methods</a> ·
+  <a href="docs/v05-rounds.csv">Paired timings</a> ·
   <a href="LICENSE">MIT</a>
 </p>
 
-**FluxOptima v0.4.0** tunes concurrency for paginated downloads. Supply a fetch function and the request budget for each independent quota pool. FluxOptima estimates how many requests should be in flight, probes higher limits and backs off when extra work builds a queue.
+# FluxOptima v0.5.0
 
-**Python 3.10+** · **Standard library only** · **Experimental**
+FluxOptima schedules concurrent page downloads across independent API quotas. You provide the fetch function and a request budget for each pool. The scheduler decides when to start each request and how much work to keep in flight.
+
+**Python 3.10+** · **Standard library only** · **MIT**
+
+### What's new
+
+Pass `feedback=Feedback()` to try the new latency-aware scheduler. If a few slow requests tie up workers while most responses stay fast, the scheduler can temporarily admit more work. When delays spread, it can lower the limit. Near the end of a batch it prefers responsive pools with fewer outstanding requests.
+
+Existing calls keep the v0.4 policy. The new policy preserves the quota checks and sends no speculative duplicates. [Configuration and diagnostics](docs/feedback-v05.md)
+
+## Quickstart
+
+Install from a local checkout with `python3 -m pip install .`, or copy [fluxoptima.py](fluxoptima.py) into your project.
+
+```python
+from fluxoptima import Feedback, Scheduler
+
+def fetch(page, group):
+    # Replace with one bounded request and an idempotent write.
+    rows = range(page * 50, (page + 1) * 50)
+    return len(rows)
+
+with Scheduler(limits=[200] * 8, feedback=Feedback()) as scheduler:
+    print(scheduler.run(range(16), fetch))  # 800
+```
+
+Each callback must be thread-safe, perform one bounded request, save the page idempotently and return a nonnegative integer row count. Supply timeouts in your client. Raise `fluxoptima.Throttled(retry_after=seconds)` for a rate limit. The affected pool cools down. The job can retry on any eligible pool after the delay, up to twice by default. Other exceptions propagate after workers drain.
+
+Use 1–8 independently authorized pools. Group credentials sharing a quota together and respect aggregate provider limits. Reuse one scheduler instance across batches. Rolling windows and cooldowns live in memory and do not coordinate across processes or restarts. Keep pagination state, validation and checkpoints in the adapter. An optional dedicated `database="tuning.sqlite3"` stores the latest decision snapshot, available as `scheduler.status`.
+
+See `scheduler.status["last_check"]` for the most recent optional probe decision and `scheduler.status["deferred"]` for deferral counts. A positive estimated payoff is a heuristic. The scheduler never sends extra synthetic requests.
 
 ## Benchmark results
+
+In eight matched rounds of real minute-bar downloads, the opt-in policy processed **16.09% more rows per minute than v0.4** and **9.21% more than Netflix Gradient2**. It won six of eight rounds against each. Gradient2 had a lower P99 latency.
+
+| Controller | Million rows/min ↑ | P95 (s) ↓ | P99 (s) ↓ | Mean final 1% (s) ↓ |
+|---|---:|---:|---:|---:|
+| FluxOptima 0.5 with feedback | **2.783** | **6.910** | 12.398 | **1.332** |
+| Netflix Gradient2 | 2.548 | 7.371 | **10.829** | 1.783 |
+| FluxOptima 0.4 | 2.397 | 9.372 | 15.029 | 2.114 |
+| Fixed concurrency 32 | 1.786 | 11.408 | 22.634 | 3.166 |
+
+**How to interpret this run.** Each controller wrote 12,167,420 rows across 3,232 intervals. Network errors ended the ninth round early, so the table includes only the eight rounds with identical outputs. The 95% paired bootstrap intervals for throughput change include zero against both v0.4 (−1.28% to +35.05%) and Gradient2 (−1.06% to +19.80%). These observations do not establish a consistent advantage across networks.
+
+[Experiment design and limitations](docs/feedback-v05.md#field-test) · [Per-round timings](docs/v05-rounds.csv) · [Recompute the comparisons](docs/verify_v05.py)
+
+## Earlier benchmarks · v0.4 simulations
 
 **38.98% lower P95 request latency under slow writes.** Across 60 paired simulations against the previous default, v0.4 used 31.85% fewer in-flight requests on average and took 0.16% longer to finish the batch. P95 improved in 59 of 60 pairs. These are simulated results for one bottleneck, with three service-time multipliers.
 
@@ -67,29 +112,7 @@ The first four numeric columns average 24 setting medians. Peak and HTTP 429 tot
 
 [All methods and results](arena/v04/README.md) · [Raw fixed panel](arena/v04/trials.csv) · [Writer runs](arena/v04/diagnostic.csv) · [Paired comparisons](arena/v04/holdout.csv)
 
-## Quickstart
-
-Install from a local checkout with `python3 -m pip install .`, or copy [fluxoptima.py](fluxoptima.py) into your project.
-
-```python
-from fluxoptima import Scheduler
-
-def fetch(page, group):
-    # Replace with one bounded request and an idempotent write.
-    rows = range(page * 50, (page + 1) * 50)
-    return len(rows)
-
-with Scheduler(limits=[200] * 8) as scheduler:
-    print(scheduler.run(range(16), fetch))  # 800
-```
-
-Each callback must be thread-safe, perform one bounded request, save the page idempotently and return a nonnegative integer row count. Supply timeouts in your client. Raise `fluxoptima.Throttled(retry_after=seconds)` for a rate limit. The affected pool cools down. The job can retry on any eligible pool after the delay, up to twice by default. Other exceptions propagate after workers drain.
-
-Use 1–8 independently authorized pools. Group credentials sharing a quota together and respect aggregate provider limits. Reuse one scheduler instance across batches. Rolling windows and cooldowns live in memory and do not coordinate across processes or restarts. Keep pagination state, validation and checkpoints in the adapter. An optional dedicated `database="tuning.sqlite3"` stores the latest decision snapshot, available as `scheduler.status`.
-
-See `scheduler.status["last_check"]` for the most recent optional probe decision and `scheduler.status["deferred"]` for deferral counts. A positive estimated payoff is a heuristic. The scheduler never sends extra synthetic requests.
-
-## Reproduce the benchmark
+## Reproduce the v0.4 simulations
 
 Run from the project root with Python 3.12 and Java 21. Setup requires internet access. Simulation uses no credentials.
 
