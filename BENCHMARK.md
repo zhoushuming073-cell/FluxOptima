@@ -2,22 +2,22 @@
   <img src="docs/assets/fluxoptima.svg" width="100%" alt="FluxOptima 自适应 API 下载调度器">
 </p>
 
-[English](README.md) · [快速接入](#快速接入) · [真实下载跑分](#真实下载跑分) · [模拟横评](#模拟横评) · [实验方法](arena/v06/README.md) · [MIT](LICENSE)
+[English](README.md) · [快速接入](#快速接入) · [版本对比](#版本对比) · [方法与数据](arena/v07/README.md) · [MIT](LICENSE)
 
-# FluxOptima v0.6.0
+# FluxOptima v0.7.0
 
-FluxOptima 为批量 API 下载分配并发。你提供任务列表、单次请求函数和每个配额池的每分钟预算，调度器决定何时发出请求、使用哪个池，以及同时保留多少个在途任务。
+FluxOptima 为批量 API 请求分配并发，支持 1 至 8 个独立配额池。你提供任务列表、请求函数和各池每分钟预算，调度器决定何时派发任务、选用哪个池，以及同时允许多少个请求在途。
 
-**Python 3.10 及以上 · 核心库仅用标准库 · [v0.6.0 发布页](https://github.com/zhoushuming073-cell/FluxOptima/releases/tag/v0.6.0)**
+**Python 3.10 及以上 · 运行时仅用标准库 · [v0.7.0 标签源码](https://github.com/zhoushuming073-cell/FluxOptima/tree/v0.7.0)**
 
-**v0.6.0 新增可选的 PoolFeedback。** 它在 14 种配置的模拟横评中综合排名第一，相对 adaptive-concurrency 平均节时 5.70%。真实 Alpaca 直连零重试的四对实验双方各赢两次，合计用时仅差 0.039 秒。现有证据不足以证明线上领先。
+可选的 `PoolFeedback()` 采用更低的起步并发，并在调节后复核效果。默认策略保持不变。相较 v0.6.0，新版在极端拥塞模拟中**节时 51.64%**，在普通网络模拟中**多用时 1.65%**。是否值得切换，取决于服务在多大并发下开始排队。
 
 ## 快速接入
 
 用 Git 和 pip 安装指定版本，也可以直接复制 [fluxoptima.py](fluxoptima.py)。
 
 ```sh
-python3 -m pip install "git+https://github.com/zhoushuming073-cell/FluxOptima.git@v0.6.0"
+python3 -m pip install "git+https://github.com/zhoushuming073-cell/FluxOptima.git@v0.7.0"
 ```
 
 下面的示例在本地模拟 16 页数据，不需要密钥，也不会联网。
@@ -34,14 +34,46 @@ with Scheduler(limits=[200, 200], feedback=PoolFeedback()) as scheduler:
     print(scheduler.run(range(16), fetch))  # 800
 ```
 
-### 什么时候值得调并发
+### PoolFeedback 如何决定并发
 
-PoolFeedback 从每池 4 个共享并发名额起步。它在积累两轮成功样本后，以各池请求速率和扣除建连时间后的服务时间估算需求。它给所有池合计预留一份余量。如果剩余任务不足以验证下一次调整，就保持当前上限。若增加并发只让请求变慢，控制器会回退，等服务时间明显变化后再试。收尾时优先选择能更早完成任务的池。
+八池共享的起步并发从 32 降到 23。有任务已经就绪却被总并发上限挡住时，控制器结合扣除建连时间后的耗时中位数和离散程度，判断是否调整上限。每批最多扩容和降档各一次，利用随后派发的任务复核估算容量，每次调整都可撤销一次，无需额外发送探测请求。
+
+通过 `scheduler.status` 可读取 `cap`、`reason`、`reference_seconds`、`validating` 和 `evidence`。短批次有时来不及复核。降档证据只描述估算容量是否改善，无法单凭客户端计时判定服务端变慢的原因。
 
 - 省略 `feedback` 保留原默认策略。[Feedback](docs/feedback-v05.md) 仍可用，`Feedback(cost_aware=True)` 考虑建连成本。`BudgetFeedback(economize=True)` 可在同一调度器上通过相同的非敏感 `environment` 标签短期复用经验。PoolFeedback 每批重新估计。
 - 每个独立配额填一项，共享额度应合并，并遵守服务商总上限。复用同一个调度器。滚动窗口和冷却保存在实例内，多个进程之间不共享。
 - 回调按从零开始的池号发出一次有限时请求，校验并幂等保存后返回非负行数，或返回 `PageResult(rows, connect_seconds)`。复用连接时建连时间填零。分页、超时、断点由调用方处理。
 - 遇到限流抛出 `Throttled(retry_after=seconds)` 让该池冷却。临时传输故障可用 `Retryable(retry_after=seconds)` 延后该任务。每次尝试计入配额，默认最多重试两次。可通过 `scheduler.status` 查看状态。
+
+## 版本对比
+
+### v0.7.0 与 v0.6.0
+
+双方均启用 `PoolFeedback()`。正数表示完成同一批任务所节省的时间。七版对照共运行 7,728 批模拟，覆盖 23 个场景、两档任务量和 24 个配对种子。v0.7.0 主模块与参与测试的 dev6 源码逐字节一致。
+
+| 场景 | 200 项 | 2,000 项 | 两档等权 |
+|---|---:|---:|---:|
+| 三组等权 | +21.06% | +20.79% | +20.92% |
+| 普通网络 | -3.01% | -0.31% | -1.65% |
+| 极端拥塞 | +52.11% | +51.16% | +51.64% |
+| 保护组 | +0.28% | -1.47% | -0.59% |
+| 剔除极端组 | -1.35% | -0.89% | -1.12% |
+| 环境突变（单列） | +5.28% | +20.02% | +12.97% |
+
+三组等权节时 **20.92%**，按种子重抽的 95% 区间为 20.32% 至 21.47%。极端拥塞占三分之一权重，剔除该组后结果反转。同一口径下，每批平均调整次数从 2.34 降至 0.65，平均在途请求减少 15.59%。
+
+### 与 adaptive-concurrency 0.1.1 对照
+
+另一组独立模拟中，对方统一使用跨三组调优的一套参数时，v0.7.0 **节时 9.09%**。对方按已知场景组别分别使用专项配置时，v0.7.0 **多用时 1.61%**，其中 200 项慢 3.26%，2,000 项节时 0.02%。双方各筛选了 48 套配置。
+
+以上均为虚拟时钟模拟。尚未证实 v0.7.0 在真实下载中提速。以下实测存档使用旧版本。
+
+[方法、局限与离线复核](arena/v07/README.md) · [完整统计](arena/v07/summary.csv) · [七版逐批记录](arena/v07/versions.csv.gz) · [同行逐批记录](arena/v07/peers.csv.gz)
+
+## 历史版本
+
+<details>
+<summary>v0.6.0 · 14 种配置模拟与 Alpaca 实测</summary>
 
 ## 模拟横评
 
@@ -87,6 +119,8 @@ PoolFeedback 从每池 4 个共享并发名额起步。它在积累两轮成功�
 [全部实测批次与开发版对照](arena/v06/live.csv) · [历史实验与局限](arena/v06/README.md#live-evidence)
 
 在仓库根目录运行 `python3 -m arena.v06.report` 即可离线核对完整矩阵和排名。
+
+</details>
 
 <details>
 <summary>v0.5.0 八方案实测存档 · 不参与本次排名</summary>

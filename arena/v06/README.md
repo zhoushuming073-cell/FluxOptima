@@ -27,6 +27,8 @@ diff arena/v06/summary.csv /tmp/flux-scores/summary.csv
 diff arena/v06/scenarios.csv /tmp/flux-scores/scenarios.csv
 ```
 
+The [archived scheduler](archive/fluxoptima.py) preserves the original v0.6.0 module hash. To run this historical simulation with the correct imports, check out tag `v0.6.0` in a separate worktree first.
+
 For the simulation, use a separate environment with Python 3.12 and Java 21 on the path. The recorded environment used Python 3.12.16 on macOS arm64. The setup step fetches the pinned Java and PID artifacts and verifies their hashes. Review [the artifact list](../assets.py) before running external code. After setup, the simulator runs offline. Use a fresh path for each output.
 
 ```sh

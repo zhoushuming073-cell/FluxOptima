@@ -2,22 +2,22 @@
   <img src="docs/assets/fluxoptima.svg" width="100%" alt="FluxOptima — Self-tuning API downloads">
 </p>
 
-[中文版](BENCHMARK.md) · [Quickstart](#quickstart) · [Live benchmark](#live-benchmark) · [Simulation](#simulation) · [Methods](arena/v06/README.md) · [MIT](LICENSE)
+[中文](BENCHMARK.md) · [Quickstart](#quickstart) · [Benchmarks](#benchmarks) · [Methods and data](arena/v07/README.md) · [MIT](LICENSE)
 
-# FluxOptima v0.6.0
+# FluxOptima v0.7.0
 
-FluxOptima schedules independent API requests across one to eight quota pools. Give it a list of jobs, a fetch function and a per-minute budget for each pool. It chooses when to start each request, which pool to use and how many jobs to keep in flight.
+Schedule independent API requests across one to eight quota pools. Give FluxOptima a job list, a fetch function and each pool’s per-minute budget. The scheduler controls when each request starts, which pool handles it and how many requests can run together.
 
-**Python 3.10+ · No runtime dependencies · [v0.6.0 release](https://github.com/zhoushuming073-cell/FluxOptima/releases/tag/v0.6.0)**
+**Python 3.10+ · Standard library at runtime · [Source at v0.7.0](https://github.com/zhoushuming073-cell/FluxOptima/tree/v0.7.0)**
 
-**New in v0.6.0 · Opt-in PoolFeedback.** It ranked first across 14 simulated configurations and saved 5.70% of elapsed time on average against adaptive-concurrency. In four direct, retry-free Alpaca pairs each side won twice, with just 0.039 seconds separating the totals. The live results show no clear advantage.
+The optional `PoolFeedback()` policy now starts more conservatively and checks whether changing concurrency helped. The default policy is unchanged. In simulations against v0.6.0, batches finished **51.64% sooner under extreme congestion** and took **1.65% longer on ordinary networks**. The benefit depends on how quickly your service queues requests.
 
 ## Quickstart
 
 Install the tagged release with Git and pip, or copy [fluxoptima.py](fluxoptima.py) into your project.
 
 ```sh
-python3 -m pip install "git+https://github.com/zhoushuming073-cell/FluxOptima.git@v0.6.0"
+python3 -m pip install "git+https://github.com/zhoushuming073-cell/FluxOptima.git@v0.7.0"
 ```
 
 This example runs locally without credentials or network access.
@@ -34,14 +34,46 @@ with Scheduler(limits=[200, 200], feedback=PoolFeedback()) as scheduler:
     print(scheduler.run(range(16), fetch))  # 800
 ```
 
-### When to adjust concurrency
+### What changes with PoolFeedback
 
-PoolFeedback starts with a shared limit of four slots per pool. After two waves of successful samples, it estimates demand from each pool’s request rate and service time after connection setup. It adds headroom once across the pools. It skips a change if too little work remains to validate it, rolls back unproductive increases and waits for a material change in service time before trying that direction again. Near the end it favors pools likely to finish sooner.
+With eight pools the shared cap starts at 23 requests, down from 32. When ready work is waiting for a slot, the controller considers both the median request time after connection setup and the spread of those times. It can try one increase and one reduction per batch. It uses subsequent jobs to estimate capacity and can undo each change once. No extra probe requests are sent.
+
+Read `scheduler.status` for `cap`, `reason`, `reference_seconds`, `validating` and `evidence`. A short batch may end before verification. The evidence describes whether a reduction helped estimated capacity. It cannot identify the physical cause of a slowdown.
 
 - Omit `feedback` to keep the previous default. [Feedback](docs/feedback-v05.md) remains available. `Feedback(cost_aware=True)` accounts for setup costs. `BudgetFeedback(economize=True)` can briefly reuse experience across runs on the same scheduler with a matching non-secret `environment` label. PoolFeedback starts fresh each batch.
 - Use one entry per independent quota, combine shared limits and enforce any provider-wide cap. Reuse one scheduler. Rolling windows and cooldowns are local to that instance.
 - Each thread-safe callback should issue one bounded request using the zero-based pool index, validate and persist the result idempotently, then return a nonnegative row count or `PageResult(rows, connect_seconds)`. Use zero for a reused connection. Handle pagination, timeouts and checkpoints in the adapter.
 - Raise `Throttled(retry_after=seconds)` to cool down a rate-limited pool or `Retryable(retry_after=seconds)` to defer one job after a transient transport failure. Every attempt spends quota. Two retries are allowed by default. Read `scheduler.status` for diagnostics.
+
+## Benchmarks
+
+### v0.7.0 vs v0.6.0
+
+Both versions use `PoolFeedback()`. Positive values mean less elapsed time for the same batch. The comparison covers 7,728 simulated batches across seven versions, 23 scenarios, two sizes and 24 paired seeds. The published module matches the tested dev6 source byte for byte.
+
+| Workload | 200 jobs | 2,000 jobs | Both sizes |
+|---|---:|---:|---:|
+| Three groups, equal weight | +21.06% | +20.79% | +20.92% |
+| Ordinary network | -3.01% | -0.31% | -1.65% |
+| Extreme congestion | +52.11% | +51.16% | +51.64% |
+| Stress controls | +0.28% | -1.47% | -0.59% |
+| Excluding extreme congestion | -1.35% | -0.89% | -1.12% |
+| Regime shifts (separate) | +5.28% | +20.02% | +12.97% |
+
+The three-group estimate is **+20.92%** (95% seed interval +20.32% to +21.47%). It gives extreme congestion one third of the weight. Removing that group reverses the result. Across the same three groups, average cap changes fell from 2.34 to 0.65 per batch and mean in-flight work fell 15.59%.
+
+### Against adaptive-concurrency 0.1.1
+
+In a separate simulation, v0.7.0 saved **9.09%** against one configuration selected across all three groups. Giving the peer a separately tuned configuration for each group put FluxOptima **1.61% behind** (200 jobs −3.26%, 2,000 jobs +0.02%). Both searches considered 48 configurations. The peer’s group-specific choices require advance knowledge of the workload.
+
+These are virtual-clock experiments. No live speedup has been established for v0.7.0. The archived live comparisons below used earlier versions.
+
+[Methods, limitations and offline verification](arena/v07/README.md) · [Full results](arena/v07/summary.csv) · [Version trials](arena/v07/versions.csv.gz) · [Peer trials](arena/v07/peers.csv.gz)
+
+## Earlier versions
+
+<details>
+<summary>v0.6.0 · 14-way simulation and live Alpaca results</summary>
 
 ## Simulation
 
@@ -87,6 +119,8 @@ The first four pairs used direct routing with zero retries. Pool took 187.1913 s
 [All live batches and development comparisons](arena/v06/live.csv) · [History and limitations](arena/v06/README.md#live-evidence)
 
 Run `python3 -m arena.v06.report` from the repository root to check the full matrix and recompute ranks offline.
+
+</details>
 
 <details>
 <summary>Archived v0.5.0 live comparison · separate from the simulation ranking</summary>

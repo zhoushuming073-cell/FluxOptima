@@ -1332,120 +1332,117 @@ class PoolFeedback:
 
 
 class PoolControl:
-    """Size slots for paced work, validate increases and route the final wave."""
-
+    """Bound the cold wave. Validate a latency-driven cut against new work."""
     interval = 1.
+    start, threshold, power, spread = 23, 2.1, 0.4, 2.3
 
     def __init__(self, db, now, count, options, rates, previous, warm_slots):
-        self.db, self.count, self.pool = db, count, self
-        self.rates = [r / 60 for r in rates]
-        self.limit = sum(self.rates)
-        self.initial = self.cap = 4 * count
-        self.maximum = 10 * count
-        self.shares = [6] * count
-        self.duration = [0.] * count
-        self.by_pool = [deque(maxlen=24) for _ in rates]
-        self.checks = deque(maxlen=512)
-        self.samples = []
-        self.epoch = 0
-        self.reason = 'start'
-        self.trial = self.rejected = None
-        self.inherited = self.drifted = self.stopped = False
-        self.failed = False
+        self.db, self.pool, self.count = db, self, count
+        self.limit = sum(rates) / 60
+        self.cap = ceil(self.start * count / 8)
+        self.epoch, self.reason = 0, 'start'
+        self.samples, self.checks = [], deque(maxlen=16)
+        self.ref = self.prior = None
+        self.failed = self.blocked = False
+        self.grown = self.rejected = False
+        self.cuts = 0
+        self.previous_broad = False
+        self.evidence = 'unknown'
+        self.expansion = None
 
     def width(self):
         return self.cap
 
     def record(self, sample, generation, setup):
-        at, status, elapsed, _, i = sample
         if generation != self.epoch:
             return
-        if status != 200:
+        at, status, elapsed, _, _ = sample
+        if status == 200:
+            self.samples.append((at, max(1e-6, elapsed - setup)))
+        else:
             self.failed = True
+
+    def _change(self, at, target, reason, remaining):
+        if self.cap == target:
             return
-        service = float(max(1e-6, elapsed - setup))
-        self.by_pool[i].append(service)
-        self.samples.append((at, service))
+        self.checks.append(dict(time=at, cap=self.cap, next_cap=target,
+                                decision=reason, remaining=remaining))
+        self.cap, self.reason = target, reason
+        self.epoch += 1
 
     def prepare(self, remaining, active):
-        if len(self.samples) < 2 * self.cap:
+        """Use work already dispatched, with at most one reduction per batch."""
+        old = self.cap
+        first = self.ref is None
+        if len(self.samples) < (max(4, self.count) if first else old):
             return
-        events, self.samples = self.samples, []
-        at = events[-1][0]
-        # The second wave excludes initially fast arrivals and most handshakes.
-        tail = events[-self.cap:]
-        speed = (len(tail)-1) / max(1e-6, at - tail[0][0])
-        service = median(s for _, s in events)
-        # Shrink sparse pools toward the global median, retaining heavy tails
-        # up to a bounded multiple of each pool's own scale.
-        for i, z in enumerate(self.by_pool):
-            bound = 3 * median(z) if z else service
-            self.duration[i] = (sum(min(s, bound) for s in z) + 2 * service) / (len(z) + 2)
-        load = [min(10., r * t) for r, t in zip(self.rates, self.duration)]
-        demand = sum(load)
-        # One square-root headroom term for pooled slots, not one per pool.
-        target = min(self.maximum, max(3 * self.count, ceil(demand + math.sqrt(demand))))
-        before, choice, decision = self.cap, self.cap, 'hold'
-        if self.trial:
-            base, old_speed, old_service = self.trial
-            self.trial = None
-            # At least half of a width increase (in log units) should appear
-            # as capacity rather than latency. Use both signals to reject.
-            ratio = math.sqrt(self.cap / base)
-            if self.cap > base:
-                lost = speed <= old_speed * ratio and service >= old_service * ratio
+        wave, self.samples = self.samples, []
+        blocked, failed = self.blocked, self.failed
+        self.blocked = self.failed = False
+        if failed or remaining <= old:
+            return
+
+        at = wave[-1][0]
+        values = sorted(t for _, t in wave)
+        service = median(values)
+        if first:
+            self.ref = service
+        size = len(values)
+        broad = values[3 * size // 4] > self.spread * values[size // 4]
+        sustained = broad and self.previous_broad
+        self.previous_broad = broad
+
+        if self.expansion:
+            width, baseline = self.expansion
+            self.expansion = None
+            # Never make a losing expansion the rollback target of a cut.
+            if service * width > baseline * old:
+                self._change(at, width, 'undo_expand', remaining)
+                return
+        if self.prior:
+            width, high = self.prior
+            self.prior = None
+            # A cut must preserve estimated capacity (width / median time).
+            # A failed check is evidence against the cut, not proof of cause.
+            if service * width > high * old:
+                self._change(at, width, 'rollback', remaining)
+                self.rejected = True
+                self.evidence = 'cut_unhelpful'
             else:
-                lost = speed < old_speed * ratio
-            if self.failed or lost:
-                choice, decision = base, 'rollback'
-                self.rejected = (old_service, self.cap > base)
-            else:
-                decision = 'accept'
-        else:
-            step = ceil(math.sqrt(before))
-            growing = target > before and speed < .98 * self.limit
-            shrinking = target + step < before
-            if not self.failed and (growing or shrinking):
-                proposed = min(target, before + step) if growing else max(target, before - step)
-                # Reconsider a losing direction only after a regime change.
-                if (self.rejected and self.rejected[1] == growing
-                        and .7 < service / self.rejected[0] < 1.4):
-                    decision = 'hold'
-                elif remaining <= 2 * proposed:
-                    decision = 'budget'
-                else:
-                    self.trial = before, speed, service
-                    self.rejected = None
-                    choice, decision = proposed, 'probe' if growing else 'release'
-        self.failed = False
-        if choice != before:
-            self.epoch += 1
-            self.cap = choice
-            for z in self.by_pool:
-                z.clear()
-        # A slow pool needs more slots to make its own rate. The shared cap
-        # prevents the sum of local headroom allowances from inflating load.
-        self.shares = [min(10, max(2, ceil(x * choice / demand) + 2)) for x in load]
-        self.reason = decision
-        self.checks.append(dict(time=at, cap=before, n=len(events), remaining=remaining,
-            decision=decision, rate=speed, service=service, target=target,
-            next_cap=choice, shares=self.shares, duration=self.duration.copy()))
+                self.evidence = 'cut_helpful'
+            self.ref = service
+        elif (blocked and not self.cuts and not broad
+              and service > self.threshold * self.ref):
+            target = max(2 * self.count, round(old * (self.ref / service) ** self.power))
+            if target < old:
+                self.cuts = 1
+                self.prior = old, service
+                self.evidence = 'checking'
+                self._change(at, target, 'limit', remaining)
+        elif (blocked and not self.grown and not self.cuts
+              and (self.ref * self.limit > .85 * old
+                   or sustained and service * self.limit > .85 * old)):
+            self.grown = True
+            target = 5 * self.count
+            if self.ref * self.limit > 7 * self.count:
+                target = min(10 * self.count, ceil(1.2 * self.ref * self.limit))
+            self.expansion = old, service
+            self._change(at, target, 'expand', remaining)
+        elif not blocked and not self.cuts:
+            # A wave with no shared-cap pressure refreshes the service baseline.
+            self.ref = service
 
     def select(self, groups, now, share, remaining):
-        # A slow last request can extend completion past the remaining work.
-        # Only the excess over the estimated launch horizon has a time cost.
-        horizon = max(0, remaining - 1) / self.limit
-        fastest = min(self.duration)
-        def priority(g):
-            due = g.due(now, self.shares[g.slot])
-            excess = max(0., self.duration[g.slot] - fastest - horizon)
-            return (max(now, due) + excess, due)
-        group = min(groups, key=priority)
-        return group.due(now, self.shares[group.slot]), group
+        choice = min(((g.due(now, share), g) for g in groups), key=lambda p: p[0])
+        if remaining and choice[0] <= now and sum(g.pending for g in groups) >= self.cap:
+            self.blocked = True
+        return choice
 
     def tick(self, now, samples, groups, active, *args):
         put(self.db, adaptive=dict(policy='pool', cap=self.cap, effective=self.cap,
-            active=active, generation=self.epoch, reason=self.reason, shares=self.shares,
+            active=active, generation=self.epoch, reason=self.reason,
+            reference_seconds=self.ref, validating=bool(self.prior or self.expansion), evidence=self.evidence,
+            shares=[min(10, ceil(self.cap/self.count)+2)] * self.count,
             last_check=self.checks[-1] if self.checks else None))
 
 
@@ -1629,7 +1626,8 @@ class Scheduler:
                         cursor += 1
                     g.reserve(now)
                     future = pool.submit(fetch, jobs[idx], g.slot)
-                    active[future] = (idx, g, now, attempt, control.epoch if aware else 0)
+                    generation = control.epoch if aware else 0
+                    active[future] = (idx, g, now, attempt, generation)
                     continue
                 timeout = max(0.001, min(due, pulse) - now)
                 if active:
