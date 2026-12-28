@@ -30,7 +30,10 @@ def test_tables(tmp_path):
         assert rows == list(csv.DictReader(recorded))
     for filename in ("README.md", "BENCHMARK.md"):
         body = (ROOT.parents[1] / filename).read_text()
-        assert "FluxOptima v0.7.0" in body and "FluxOptima.git@v0.7.0" in body
+        assert (
+            "FluxOptima v0.7.0" in body
+            and "FluxOptima.git@f969fee982b1c19f9533e32272297511e4b7e63a" in body
+        )
         for group in (
             "core",
             "ordinary",

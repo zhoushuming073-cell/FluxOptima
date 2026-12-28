@@ -8,16 +8,16 @@
 
 Schedule independent API requests across one to eight quota pools. Give FluxOptima a job list, a fetch function and each pool’s per-minute budget. The scheduler controls when each request starts, which pool handles it and how many requests can run together.
 
-**Python 3.10+ · Standard library at runtime · [Source at v0.7.0](https://github.com/zhoushuming073-cell/FluxOptima/tree/v0.7.0)**
+**Python 3.10+ · Standard library at runtime · [Source at v0.7.0](https://github.com/zhoushuming073-cell/FluxOptima/tree/f969fee982b1c19f9533e32272297511e4b7e63a)**
 
 The optional `PoolFeedback()` policy now starts more conservatively and checks whether changing concurrency helped. The default policy is unchanged. In simulations against v0.6.0, batches finished **51.64% sooner under extreme congestion** and took **1.65% longer on ordinary networks**. The benefit depends on how quickly your service queues requests.
 
 ## Quickstart
 
-Install the tagged release with Git and pip, or copy [fluxoptima.py](fluxoptima.py) into your project.
+Install the tested commit with Git and pip, or copy [fluxoptima.py](fluxoptima.py) into your project.
 
 ```sh
-python3 -m pip install "git+https://github.com/zhoushuming073-cell/FluxOptima.git@v0.7.0"
+python3 -m pip install "git+https://github.com/zhoushuming073-cell/FluxOptima.git@f969fee982b1c19f9533e32272297511e4b7e63a"
 ```
 
 This example runs locally without credentials or network access.

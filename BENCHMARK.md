@@ -8,16 +8,16 @@
 
 FluxOptima 为批量 API 请求分配并发，支持 1 至 8 个独立配额池。你提供任务列表、请求函数和各池每分钟预算，调度器决定何时派发任务、选用哪个池，以及同时允许多少个请求在途。
 
-**Python 3.10 及以上 · 运行时仅用标准库 · [v0.7.0 标签源码](https://github.com/zhoushuming073-cell/FluxOptima/tree/v0.7.0)**
+**Python 3.10 及以上 · 运行时仅用标准库 · [v0.7.0 源码](https://github.com/zhoushuming073-cell/FluxOptima/tree/f969fee982b1c19f9533e32272297511e4b7e63a)**
 
 可选的 `PoolFeedback()` 采用更低的起步并发，并在调节后复核效果。默认策略保持不变。相较 v0.6.0，新版在极端拥塞模拟中**节时 51.64%**，在普通网络模拟中**多用时 1.65%**。是否值得切换，取决于服务在多大并发下开始排队。
 
 ## 快速接入
 
-用 Git 和 pip 安装指定版本，也可以直接复制 [fluxoptima.py](fluxoptima.py)。
+用 Git 和 pip 安装已验证的提交，也可以直接复制 [fluxoptima.py](fluxoptima.py)。
 
 ```sh
-python3 -m pip install "git+https://github.com/zhoushuming073-cell/FluxOptima.git@v0.7.0"
+python3 -m pip install "git+https://github.com/zhoushuming073-cell/FluxOptima.git@f969fee982b1c19f9533e32272297511e4b7e63a"
 ```
 
 下面的示例在本地模拟 16 页数据，不需要密钥，也不会联网。
